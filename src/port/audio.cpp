@@ -41,6 +41,8 @@ aurora::Module Log("partyboard::audio");
 std::recursive_mutex sAudioMutex;
 
 AIDCallback sDmaCallback = nullptr;
+// The cycle output_callback is mixing, for the THP player's DMA callback (partyboard_audio_output_get).
+PartyboardAudioOutput sCurrentOutput{};
 // Settings > Audio > Master Volume (0-100). Applied after the mix, so no game or MusyX state sees it (netplay-safe);
 // read by the output callback on SDL's audio thread, written by the settings UI.
 std::atomic<s32> sMasterVolume{100};
@@ -97,12 +99,12 @@ std::thread sReadThread;
 #endif
 
 void output_callback(s16 *output, size_t frames, u32 rate, u32 channels) {
-    (void)rate;
-
     // 5 ms MusyX cycle
+    sCurrentOutput = {output, frames, rate, channels};
     if (sDmaCallback != nullptr) {
         sDmaCallback();
     }
+    sCurrentOutput = {};
 
     const s32 volume = sMasterVolume.load(std::memory_order_relaxed);
     if (volume < 100) {
@@ -331,6 +333,15 @@ void partyboard_audio_lock(void) { sAudioMutex.lock(); }
 void partyboard_audio_unlock(void) { sAudioMutex.unlock(); }
 
 void partyboard_audio_set_master_volume(s32 volume) { sMasterVolume.store(std::clamp(volume, 0, 100)); }
+
+// Used in THP
+BOOL partyboard_audio_output_get(PartyboardAudioOutput *output) {
+    if (output == nullptr || sCurrentOutput.samples == nullptr) {
+        return FALSE;
+    }
+    *output = sCurrentOutput;
+    return TRUE;
+}
 
 void partyboard_audio_pre_init(void) {
     partyboard_audio_set_master_volume(partyboard::getSettings().audio.masterVolume.getValue());
