@@ -1,8 +1,10 @@
 #!/bin/bash
 # N151: one shot run (N150's run.sh on build/n151-shot, with N150's harness.diff applied for PB_N150_EVERY/KEYS).
 # run.sh <out dir> <family: gamecube|xbox|playstation|keyboard|auto> <overlay index> <script>
-# HUMAN=<seat mask> (default 15), EVERY=<n> captures every n-th frame, KEYS=1 binds the keyboard on port 0,
-# VPAD=1 opens one SDL virtual Xbox pad (family auto: no PB_ICON_FAMILY). LIMIT = seconds (default 200).
+# HUMAN=<seat mask> (default 15), EVERY=<n> captures every n-th frame, KEYS=1 binds the keyboard (N150's harness.diff:
+# port 0; the walk runs bound all four ports), VPAD=1 attaches N143's SDL virtual Xbox Series X pad at loop 5
+# (PB_LIFECYCLE_TEST padon); family "auto" sets no PB_ICON_FAMILY. PB_N151_PROMPT=1 needs harness-m432.diff.
+# LIMIT = seconds (default 200).
 set -e
 OUT=$1; FAM=$2; OVL=$3; SCRIPT=$4
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -11,8 +13,8 @@ mkdir -p "$OUT/xdg/MarioPartyRD/Party Board" "$OUT/shots"
 OUT=$(cd "$OUT" && pwd)
 printf '{\n    "backend.skipBootSequence": true,\n    "backend.skipPreLaunchUI": true\n}\n' >"$OUT/xdg/MarioPartyRD/Party Board/config.json"
 FAMENV=PB_ICON_FAMILY=$FAM
-[ "$FAM" = auto ] && FAMENV=PB_N151_AUTO=1
-env $FAMENV ${KEYS:+PB_N150_KEYS=1} ${VPAD:+PB_N151_VPAD=1} ${EVERY:+PB_N150_EVERY=$EVERY} PB_FCO_OVL=$OVL \
+[ "$FAM" = auto ] && FAMENV=PB_N151_FAMILY_AUTO=1 # no PB_ICON_FAMILY: the game's Auto pick
+env $FAMENV ${KEYS:+PB_N150_KEYS=1} ${VPAD:+PB_LIFECYCLE_TEST=padon@5,padlog@200} ${EVERY:+PB_N150_EVERY=$EVERY} PB_FCO_OVL=$OVL \
     PB_FCO_HUMAN=${HUMAN:-15} PB_FCO_INST=1 PB_ICON_LOG=1 PB_ART_SHOT="$OUT/shots" \
     PB_ART_SHOT_DELAYS=${DELAYS:-5,60} XDG_DATA_HOME="$OUT/xdg" HOME="$OUT" \
     timeout -s KILL ${LIMIT:-200} "$ROOT/build/n151-shot/partyboard" --script "$SCRIPT" --turbo --hash-log "$OUT/hash.log" \

@@ -22,6 +22,8 @@ Example line: `button_art: ovl 40 m405/m432 B port 0 -> Xbox`.
 The line goes to stderr, and onto `logs/partyboard.log` on every platform. GameCube is included.
 Before, it was written only with the `PB_ICON_LOG` test variable, and never for GameCube.
 The next report's `partyboard.log` shows which family each prompt was drawn for. Pictures only; nothing else changed.
+The per-sprite seat lines (`button_art: sprite N is player P's`) stay behind `PB_ICON_LOG`, since they are one line per sprite (36 in m432). Only the once-per-picture family line is always on.
+The log reaches `partyboard.log` through the existing stderr tee (N109). That tee was not re-checked on a phone in this task.
 
 ## What the prompt is
 
@@ -51,7 +53,9 @@ All five button bitmaps have texel hashes that match N150's `kArt` entries exact
 
 - Reached the B wall switch by walking. The script `up.script` sends START at frame 300, then all four sticks straight up (0,100) from frame 400.
   Seats 1 and 3 reach their first B switch by about frame 690.
-  Frame captures for GameCube and Xbox show the GameCube B and the Xbox B.
+  The B wall-switch prompt was captured in four families: GameCube (the original GC B), Xbox (Xbox B), PlayStation (circle), and keyboard (keycap Z).
+  The keyboard walk needed N150's `harness.diff` key bindings edited temporarily to bind all four ports, since the seats that reach a switch first are 1 and 3.
+  The hash logs of the PlayStation and keyboard walks are byte-identical to the GameCube walk (1300 frames).
 - X, Y, and L/R prompts were not reached by walking. The teams must open the Bowser doors first.
   A 3000-frame B-mashing run only got to z=-4500. The Y switch is at z=-6200.
   These prompts were shown with a temporary hook (`harness-m432.diff`, `PB_N151_PROMPT`).
@@ -60,8 +64,10 @@ All five button bitmaps have texel hashes that match N150's `kArt` entries exact
   Captured in every family listed in the Result.
 - Hash logs are byte-identical between GameCube and Xbox, PlayStation, keyboard, Touch, and Auto with a virtual pad.
   The forced-prompt runs were 800 frames. The walking run was 1300 frames.
-  The walking run compared GameCube and Xbox.
+  The walking runs compared GameCube with Xbox, PlayStation and keyboard.
 - The new log line works. A GameCube run logs `button_art: ovl 40 m405/m432 B port 1 -> GameCube`, and the lines are in `logs/partyboard.log`.
+- COM teammates: a COM seat's prompt is drawn for the first human player's port (`button_art`'s `default_port`). With one Xbox pad, it shows Xbox. Seen in the forced runs where only seat 0 was human (`HUMAN=1`): the COM seats' prompts showed port 0's keycaps C, S, and Q/W.
+- `tools/check.sh` runs as the gate of `agent-runner done` (the merge test). Its result is in the task's history, not here.
 
 ## The re-sweep
 
@@ -94,6 +100,8 @@ All five button bitmaps have texel hashes that match N150's `kArt` entries exact
 - `up.script` and `walk.script`: input scripts.
 - `harness-m432.diff`: temporary, not committed into the source. Adds `PB_N151_PROMPT` and the switch and player position log.
 - Auto with a virtual pad: `PB_LIFECYCLE_TEST="padon@5,padlog@200"` with family `auto`.
+- `run.sh` with `VPAD=1` sets `PB_LIFECYCLE_TEST="padon@5,padlog@200"` (N143's virtual Xbox Series X pad). Family `auto` sets no `PB_ICON_FAMILY`.
+- `PB_N151_PROMPT` needs `harness-m432.diff` applied.
 - Shots and dumps stay in `.n151-runs/` and in the session scratchpad. They are disc art and are not committed.
 
 ## Not verified
@@ -109,6 +117,6 @@ All five button bitmaps have texel hashes that match N150's `kArt` entries exact
   A remote human seat shows this copy's family for that port. Auto falls back to Xbox when no local pad is on that port.
   It shows GameCube only if a GameCube adapter or the setting says so.
 - Windows, Android, iOS, and browser builds were not built. The change is one C++ file, compiled everywhere.
-- Every-minigame frame-capture sweep across families (the brief's ask) was replaced by the sprite-sheet sweep above.
+- The brief's frame-capture sweep of every minigame's play (GameCube vs Xbox vs PlayStation) was not done. The sprite-sheet sweep covered sprites up to 64x64 in the m4xx archives. Larger sprites and model textures rest on N150's full sweep.
   A picture missing from the table stays the same in every family, so frame diffs cannot find it.
   A frame sweep per minigame would need a script per minigame to reach its prompts.
