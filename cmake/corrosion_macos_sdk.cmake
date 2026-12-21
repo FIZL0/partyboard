@@ -28,3 +28,11 @@ endfunction()
 
 # Corrosion names its imported targets <crate target>-static / <crate target>-shared; nod's is `nod`.
 pb_drop_clt_link_dirs(nod-static nod-shared)
+# A provider or name change would turn this into a silent no-op; say so on macOS.
+if (APPLE AND TARGET nod::nod AND NOT TARGET nod-static AND NOT TARGET nod-shared)
+    get_target_property(_pb_nod_dirs nod::nod INTERFACE_LINK_DIRECTORIES)
+    if (_pb_nod_dirs MATCHES "CommandLineTools")
+        message(WARNING "partyboard: nod links the Command Line Tools SDK (${_pb_nod_dirs}) and "
+                "cmake/corrosion_macos_sdk.cmake knows no target to fix")
+    endif ()
+endif ()

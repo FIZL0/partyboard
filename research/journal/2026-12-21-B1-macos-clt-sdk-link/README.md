@@ -42,6 +42,9 @@ FAIL: link line has the Command Line Tools SDK:
 After (fix on): `ok: probe links nod without the Command Line Tools SDK`. Both checked with
 Corrosion fetched from GitHub (v0.6.1) and with a local v0.6 checkout.
 
+Corrosion also sets `LIBRARY_PATH` to the CLT SDK for cargo, but only when the host macOS is older
+than 13 (Darwin < 22); the CI image is macOS 26, so that path is not taken and is left alone.
+
 Not in the gate: it fetches Corrosion from the network each run.
 
 ## Tried
