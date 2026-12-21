@@ -52,6 +52,12 @@ Not in the gate: it fetches Corrosion from the network each run.
 - Pushing task/B1 early to see the fork's Build workflow run on macOS runners: the runner's git
   fence forbids `git push` in a task (only `done` pushes).
 
+- First `tools/check.sh` failed at configure: `0011-gfx-negative-viewport.patch doesn't apply`. The
+  slot's extern/aurora working tree held older versions of patches 0011/0016/0017 (files from
+  2026-10-28). Every current patch applied cleanly on a fresh aurora worktree at the pinned commit. I
+  copied its 4 differing files (lib/gfx/common.cpp, lib/rmlui.cpp, lib/webgpu/gpu.{cpp,hpp}) over
+  the slot's, and the second gate run passed. Nothing to do with B1, and nothing was committed.
+
 ## Not verified
 
 - A real macOS link of libdol.dylib: no macOS SDK or Xcode on this machine, and the CI that failed is
