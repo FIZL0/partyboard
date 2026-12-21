@@ -20,6 +20,7 @@ extern "C" {
 #include <dolphin/pad.h>
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -541,15 +542,24 @@ bool icon_log()
 
 // F1: why `port` got its family, for the log line below: the Button Icons setting, the PB_ICON_FAMILY test hook,
 // or what Auto saw (the on-screen pad, the keyboard, no controller, or the controller's name, ids and SDL type).
-std::string family_reason(int port)
+std::string family_reason(int port, PbIconFamily f)
 {
     static const char *kSetting[PB_ICONS_SETTING_COUNT] = { "Auto", "PlayStation", "Xbox", "Switch", "Generic", "GameCube" };
     const int s = partyboard::getSettings().game.buttonIcons.getValue();
-    if (s != PB_ICONS_AUTO) {
-        return std::string("setting ") + (s > 0 && s < PB_ICONS_SETTING_COUNT ? kSetting[s] : "?");
+    if (s > PB_ICONS_AUTO && s < PB_ICONS_SETTING_COUNT) {
+        return std::string("setting ") + kSetting[s];
     }
-    if (std::getenv("PB_ICON_FAMILY") != nullptr) {
-        return "PB_ICON_FAMILY";
+    if (const char *e = std::getenv("PB_ICON_FAMILY")) {
+        // the hook only applies when its value names a family (e.g. "steamdeck" for "Steam Deck"); else Auto picks
+        std::string name;
+        for (const char *c = pb_button_icons_family_name(f); *c != '\0'; ++c) {
+            if (*c != ' ') {
+                name += static_cast<char>(std::tolower(static_cast<unsigned char>(*c)));
+            }
+        }
+        if (name == e) {
+            return "PB_ICON_FAMILY";
+        }
     }
     if (touch_pad_shown() && port == touch_pad_port()) {
         return "Auto: on-screen pad shown";
@@ -572,11 +582,13 @@ std::string family_reason(int port)
 // controller family each GameCube picture was drawn for (GameCube included), and why (F1).
 void log_once(const Art &art, int port, PbIconFamily f)
 {
-    static std::map<std::pair<const Art *, int>, int> logged;
-    int &n = logged[{ &art, port * 16 + f }];
+    // once per reason too: the same family for another reason (a setting, then a pad) is a line of its own
+    static std::map<std::pair<const Art *, std::string>, int> logged;
+    const std::string reason = family_reason(port, f);
+    int &n = logged[{ &art, std::to_string(port * 16 + f) + reason }];
     if (n++ == 0) {
         std::fprintf(stderr, "button_art: ovl %d %s port %d -> %s (%s)\n", static_cast<int>(omcurovl), art.what, port,
-            pb_button_icons_family_name(f), family_reason(port).c_str());
+            pb_button_icons_family_name(f), reason.c_str());
     }
 }
 

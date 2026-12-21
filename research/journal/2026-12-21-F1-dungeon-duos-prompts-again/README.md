@@ -59,6 +59,15 @@ The next phone log then tells the possible causes apart. Pictures and logging on
   is attached at loop 5.
 - The same run with Button Icons set to GameCube (`ICONS=5`) logs `-> GameCube (setting GameCube)` for all three.
 - The two runs' hash logs are byte-identical.
+- Spec review fixes: the reason text now copies `pb_button_icons_family`'s own fallbacks.
+  - A Button Icons value out of range gives Auto's reason.
+  - A `PB_ICON_FAMILY` value that names no family gives Auto's reason too.
+  - A line is written once per reason, not just once per family. GameCube from the setting and GameCube from a
+    GC adapter are two lines.
+- Re-run with `PB_ICON_FAMILY=bogus`: it logs `-> Xbox (Auto: 'N143 virtual pad' ...)`, and the hash log is
+  byte-identical to the Auto run.
+- The brief's sweep (small sprites of every minigame) is N151's. It found only m405 68-71 and m432 35-39, both
+  already in the table. It was not redone here, since no code that finds pictures changed.
 
 ## Not verified
 
