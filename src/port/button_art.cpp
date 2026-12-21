@@ -4,6 +4,8 @@
 
 #include "port/button_art.h"
 #include "port/button_icons.h"
+#include "port/settings.h"
+#include "port/touch_pad.h"
 
 #include "game/animdata.h"
 extern "C" {
@@ -15,13 +17,16 @@ extern "C" {
 #include "game/sprite.h"
 
 #include <aurora/gfx.h>
+#include <dolphin/pad.h>
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <map>
+#include <string>
 #include <unordered_map>
 #include <vector>
 
@@ -535,14 +540,55 @@ bool icon_log()
     return on;
 }
 
+// F1: why `port` got its family, for the log line below: the Button Icons setting, the PB_ICON_FAMILY test hook,
+// or what Auto saw (the on-screen pad, the keyboard, no controller, or the controller's name, ids and SDL type).
+std::string family_reason(int port, PbIconFamily f)
+{
+    static const char *kSetting[PB_ICONS_SETTING_COUNT] = { "Auto", "PlayStation", "Xbox", "Switch", "Generic", "GameCube" };
+    const int s = partyboard::getSettings().game.buttonIcons.getValue();
+    if (s > PB_ICONS_AUTO && s < PB_ICONS_SETTING_COUNT) {
+        return std::string("setting ") + kSetting[s];
+    }
+    if (const char *e = std::getenv("PB_ICON_FAMILY")) {
+        // the hook only applies when its value names a family (e.g. "steamdeck" for "Steam Deck"); else Auto picks
+        std::string name;
+        for (const char *c = pb_button_icons_family_name(f); *c != '\0'; ++c) {
+            if (*c != ' ') {
+                name += static_cast<char>(std::tolower(static_cast<unsigned char>(*c)));
+            }
+        }
+        if (name == e) {
+            return "PB_ICON_FAMILY";
+        }
+    }
+    if (touch_pad_shown() && port == touch_pad_port()) {
+        return "Auto: on-screen pad shown";
+    }
+    const u32 p = static_cast<u32>(port);
+    if (PADGetIndexForPort(p) < 0) {
+        u32 n = 0;
+        return PADGetKeyButtonBindings(p, &n) != nullptr ? "Auto: keyboard" : "Auto: no controller";
+    }
+    u32 vid = 0, pid = 0;
+    PADGetVidPid(p, &vid, &pid);
+    const char *name = PADGetName(p);
+    char buf[160];
+    std::snprintf(buf, sizeof(buf), "Auto: '%s' %04x:%04x type %d%s", name != nullptr ? name : "?", static_cast<unsigned>(vid),
+        static_cast<unsigned>(pid), static_cast<int>(PADGetControllerType(p)), PADIsGCAdapter(p) ? " GC adapter" : "");
+    return buf;
+}
+
 // Always on (N151): one line per picture, port and family in partyboard.log, so a report from a phone shows which
-// controller family each GameCube picture was drawn for (GameCube included).
+// controller family each GameCube picture was drawn for (GameCube included), and why (F1).
 void log_once(const Art &art, int port, PbIconFamily f)
 {
-    static std::map<std::pair<const Art *, int>, int> logged;
-    int &n = logged[{ &art, port * 16 + f }];
+    // once per reason too: the same family for another reason (a setting, then a pad) is a line of its own
+    static std::map<std::pair<const Art *, std::string>, int> logged;
+    const std::string reason = family_reason(port, f);
+    int &n = logged[{ &art, std::to_string(port * 16 + f) + reason }];
     if (n++ == 0) {
-        std::fprintf(stderr, "button_art: ovl %d %s port %d -> %s\n", static_cast<int>(omcurovl), art.what, port, pb_button_icons_family_name(f));
+        std::fprintf(stderr, "button_art: ovl %d %s port %d -> %s (%s)\n", static_cast<int>(omcurovl), art.what, port,
+            pb_button_icons_family_name(f), reason.c_str());
     }
 }
 
