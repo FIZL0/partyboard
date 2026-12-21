@@ -1,0 +1,37 @@
+diff --git i/src/REL/m432Dll/main.c w/src/REL/m432Dll/main.c
+index d728e816..2b4eea4b 100644
+--- i/src/REL/m432Dll/main.c
++++ w/src/REL/m432Dll/main.c
+@@ -1,3 +1,4 @@
++#include <stdlib.h> /* N151_TMP */
+ #include "REL/executor.h"
+ #include "game/chrman.h"
+ #include "game/disp.h"
+@@ -2434,6 +2435,13 @@ void fn_1_C33C(UnkM432DllStruct *arg0)
+     s32 *var_r28;
+     UnkM432DllStruct *var_r27;
+ 
++#ifdef TARGET_PC /* N151_TMP */
++    { static int n151_t[4]; if (arg0->unk_188 >= 0 && arg0->unk_188 < 4 && ++n151_t[arg0->unk_188] % 60 == 1) {
++        OSReport("N151 p%d at %.0f %.0f %.0f side %d\n", arg0->unk_188, arg0->unk_00.unk_6C.x, arg0->unk_00.unk_6C.y, arg0->unk_00.unk_6C.z, arg0->unk_184);
++        if (n151_t[arg0->unk_188] == 1) { UnkM432DllBss0SubStruct *s = lbl_1_bss_0[arg0->unk_184 >> 1].unk_10[arg0->unk_184 & 1]; int i;
++            for (i = 0; i < 0x1F; i++, s++) if (s->unk_14 & 0xF00) { Vec p; fn_1_52B8(s, &p);
++                OSReport("N151 side %d sw %d %s flags %x at %.0f %.0f %.0f\n", arg0->unk_184, i, s->unk_00 ? s->unk_00 : "-", s->unk_14, p.x, p.y, p.z); } } } }
++#endif
+     var_r28 = NULL;
+     if (arg0->unk_00.unk_38 == 0) {
+         for (var_r30 = lbl_1_bss_0[arg0->unk_184 >> 1].unk_10[arg0->unk_184 & 1], var_r29 = 0; var_r29 < 0x1F; var_r29++, var_r30++)
+@@ -2466,6 +2474,13 @@ void fn_1_C33C(UnkM432DllStruct *arg0)
+             }
+     }
+ 
++#ifdef TARGET_PC /* N151_TMP: every player shows one switch kind's prompt (p0 B, p1 X, p2 Y, p3 L/R) */
++    if (getenv("PB_N151_PROMPT") != NULL) {
++        static s32 *n151_k[4] = { lbl_1_data_2AC, lbl_1_data_2D0, lbl_1_data_2F4, lbl_1_data_318 };
++        static int n151_f;
++        var_r28 = n151_k[(arg0->unk_188 + (arg0->unk_188 == 0 ? ++n151_f / 120 : 0)) & 3];
++    }
++#endif
+     if (arg0->unk_C4 != var_r28) {
+         arg0->unk_C4 = var_r28;
+         if (NULL == var_r28) {

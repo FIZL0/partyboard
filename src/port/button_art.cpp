@@ -535,11 +535,10 @@ bool icon_log()
     return on;
 }
 
+// Always on (N151): one line per picture, port and family in partyboard.log, so a report from a phone shows which
+// controller family each GameCube picture was drawn for (GameCube included).
 void log_once(const Art &art, int port, PbIconFamily f)
 {
-    if (!icon_log()) {
-        return;
-    }
     static std::map<std::pair<const Art *, int>, int> logged;
     int &n = logged[{ &art, port * 16 + f }];
     if (n++ == 0) {
@@ -688,9 +687,7 @@ ANIMDATA *pb_button_art_sprite_anim(HUSPRITE *sprite, ANIMDATA *anim, ANIMPAT **
     const PbIconFamily f = pb_button_icons_family(port);
     for (const Known &kn : k->second) {
         shot_on_first(*kn.art);
-        if (f != PB_FAMILY_GAMECUBE) {
-            log_once(*kn.art, port, f);
-        }
+        log_once(*kn.art, port, f);
     }
     if (f == PB_FAMILY_GAMECUBE) {
         return anim;
@@ -782,6 +779,7 @@ void pb_button_art_hsf_bitmaps(HSFBITMAP *bitmaps, s32 count)
         const PbIconFamily f = pb_button_icons_family(port);
         shot_on_first(*a);
         if (f == PB_FAMILY_GAMECUBE) {
+            log_once(*a, port, f);
             continue;
         }
         const std::vector<Rgba8> orig = decode(s, b.sizeX, b.sizeY, static_cast<const u8 *>(b.data), reinterpret_cast<const u8 *>(b.palData), b.palSize);
