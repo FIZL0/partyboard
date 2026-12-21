@@ -26,3 +26,5 @@ We are adding online play. Design and hook points: `plan/NET.md`. Netcode refere
   its safety contract.
 - Write findings worth keeping (what made two peers diverge, what the earliest common state is) to
   `research/journal/<date>-<ID>-<topic>/README.md`.
+
+Tasks: this repo is worked by agent-runner. Use the agent-runner skill (or run `agent-runner guide`): queue work with `agent-runner plan add`, never edit the plan's TODO.md by hand, never merge task/* or wip/* branches. Asked to do something now? Use `agent-runner take "what" --kind K` (a worktree of your own; `--here` brings edits already made along); never edit the main checkout.
