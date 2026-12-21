@@ -1,20 +1,22 @@
 diff --git a/include/aurora/gfx.h b/include/aurora/gfx.h
+index 7a3a08a..14351fa 100644
 --- a/include/aurora/gfx.h
 +++ b/include/aurora/gfx.h
-@@ -29,6 +29,9 @@
+@@ -29,6 +29,9 @@ typedef struct {
  } AuroraStats;
  
  const AuroraStats* aurora_get_stats();
 +// Tests: lose the GPU device as a driver reset would (Dawn's ForceLoss; not in the browser). The next aurora_update
 +// makes a new device and every GPU object again.
 +void aurora_force_device_loss();
+ float aurora_get_fps();
  
  void aurora_enable_vsync(bool enabled);
- 
 diff --git a/lib/aurora.cpp b/lib/aurora.cpp
+index 40fcb31..6d423d8 100644
 --- a/lib/aurora.cpp
 +++ b/lib/aurora.cpp
-@@ -18,6 +18,7 @@
+@@ -27,6 +27,7 @@
  #include "window.hpp"
  
  #include <SDL3/SDL_filesystem.h>
@@ -22,7 +24,7 @@ diff --git a/lib/aurora.cpp b/lib/aurora.cpp
  #include <magic_enum.hpp>
  
  #include "system_info.hpp"
-@@ -180,6 +181,37 @@
+@@ -210,6 +211,37 @@ AuroraInfo initialize(int argc, char* argv[], const AuroraConfig& config) noexce
    };
  }
  
@@ -38,7 +40,7 @@ diff --git a/lib/aurora.cpp b/lib/aurora.cpp
 +    s_windowStart = now;
 +    s_windowLosses = 0;
 +  }
-+  ASSERT(++s_windowLosses <= 3, "Device lost {} times in 10 s: giving up", s_windowLosses);
++  AURORA_ASSERT(++s_windowLosses <= 3, "Device lost {} times in 10 s: giving up", s_windowLosses);
 +  Log.warn("Recreating the GPU device after a device loss");
 +  gfx::shutdown_for_device_loss();
 +#ifdef AURORA_ENABLE_RMLUI
@@ -46,8 +48,8 @@ diff --git a/lib/aurora.cpp b/lib/aurora.cpp
 +#endif
 +  imgui::release_device_objects();
 +  webgpu::release_device();
-+  ASSERT(webgpu::initialize(g_config.desiredBackend, g_config.allowCpuAdapter),
-+         "Failed to make a new GPU device after a device loss");
++  AURORA_ASSERT(webgpu::initialize(g_config.desiredBackend, g_config.allowCpuAdapter),
++                "Failed to make a new GPU device after a device loss");
 +  gfx::initialize();
 +  imgui::create_device_objects();
 +#ifdef AURORA_ENABLE_RMLUI
@@ -58,29 +60,20 @@ diff --git a/lib/aurora.cpp b/lib/aurora.cpp
 +#endif
 +
  void shutdown() noexcept {
- #ifdef AURORA_ENABLE_RMLUI
-   rmlui::shutdown();
-@@ -204,6 +236,19 @@
-     g_initialFrame = false;
-     input::initialize();
+ #ifdef AURORA_ENABLE_GX
+   gx::fifo::shutdown();
+@@ -237,6 +269,10 @@ const AuroraEvent* update() noexcept {
+     gamepad::initialize();
    }
-+#ifdef AURORA_ENABLE_GX
-+  if (webgpu::device_lost()) {
-+    bool presentable;
-+    {
-+      window::SurfaceLock surfaceLock;
-+      presentable = window::is_presentable();
-+    }
+ #ifdef AURORA_ENABLE_GX
++  if (webgpu::device_lost() && window::is_presentable()) {
 +    // not while backgrounded (iOS kills an app doing GPU work there): frames can't begin until then
-+    if (presentable) {
-+      recover_device();
-+    }
++    recover_device();
 +  }
-+#endif
+   gx::update();
+ #endif
    return window::poll_events();
- }
- 
-@@ -479,6 +524,11 @@
+@@ -556,6 +592,11 @@ void aurora_set_background_input(bool value) {
    aurora::g_config.allowJoystickBackgroundEvents = value;
    aurora::window::set_background_input(value);
  }
@@ -92,48 +85,52 @@ diff --git a/lib/aurora.cpp b/lib/aurora.cpp
  void aurora_set_resampler(AuroraSampler sampler) {
  #ifdef AURORA_ENABLE_GX
    aurora::webgpu::set_resampler(sampler);
-diff --git a/lib/gfx/common.cpp b/lib/gfx/common.cpp
---- a/lib/gfx/common.cpp
-+++ b/lib/gfx/common.cpp
-@@ -253,6 +253,9 @@
- static Viewport g_cachedViewport;
- static ClipRect g_cachedScissor;
+diff --git a/lib/gfx/frame.cpp b/lib/gfx/frame.cpp
+index 839e0b2..5fb32f2 100644
+--- a/lib/gfx/frame.cpp
++++ b/lib/gfx/frame.cpp
+@@ -230,6 +230,9 @@ void pace_frame_start() {
+   }
+ }
  
 +// Bumped by shutdown: a map callback of a buffer from before it (a lost device's) leaves the new buffers' states alone.
-+static std::atomic<uint32_t> s_stagingGeneration{0};
++std::atomic<uint32_t> g_stagingGeneration{0};
 +
- static void map_staging_buffer(size_t slot, bool releaseSlotOnCompletion = false) {
+ void map_staging_buffer(size_t slot, bool releaseSlotOnCompletion = false) {
    auto expected = BufferMapState::Unmapped;
-   if (!s_mappingStates[slot].compare_exchange_strong(expected, BufferMapState::Mapping, std::memory_order_acq_rel,
-@@ -269,8 +272,13 @@
+   if (!g_mappingStates[slot].compare_exchange_strong(expected, BufferMapState::Mapping, std::memory_order_acq_rel,
+@@ -246,8 +249,13 @@ void map_staging_buffer(size_t slot, bool releaseSlotOnCompletion = false) {
  
    g_stagingBuffers[slot].MapAsync(
        wgpu::MapMode::Write, 0, StagingBufferSize, wgpu::CallbackMode::AllowSpontaneous,
 -      [slot, releaseSlotOnCompletion](wgpu::MapAsyncStatus status, wgpu::StringView message) {
 -        if (status == wgpu::MapAsyncStatus::CallbackCancelled || status == wgpu::MapAsyncStatus::Aborted) {
-+      [slot, releaseSlotOnCompletion, generation = s_stagingGeneration.load(std::memory_order_acquire)](
++      [slot, releaseSlotOnCompletion, generation = g_stagingGeneration.load(std::memory_order_acquire)](
 +          wgpu::MapAsyncStatus status, wgpu::StringView message) {
-+        if (generation != s_stagingGeneration.load(std::memory_order_acquire)) {
++        if (generation != g_stagingGeneration.load(std::memory_order_acquire)) {
 +          return;
 +        }
 +        if (status == wgpu::MapAsyncStatus::CallbackCancelled || status == wgpu::MapAsyncStatus::Aborted ||
 +            webgpu::device_lost()) {
            Log.warn("Buffer mapping {}: {}", magic_enum::enum_name(status), message);
-           s_mappingStates[slot].store(BufferMapState::Unmapped, std::memory_order_release);
+           g_mappingStates[slot].store(BufferMapState::Unmapped, std::memory_order_release);
            if (releaseSlotOnCompletion) {
-@@ -964,15 +972,23 @@
+@@ -561,9 +569,12 @@ void initialize() {
    initialize_pipeline_cache();
  }
  
 -void shutdown() {
 +// keepGameState: a device loss. The GX state the game set (loaded texture objects and TLUTs, registered replacements)
 +// stays; only what holds GPU objects goes.
-+static void shutdown(bool keepGameState) {
++void shutdown(bool keepGameState) {
    render_worker::synchronize();
    render_worker::shutdown();
-+  s_stagingGeneration.fetch_add(1, std::memory_order_acq_rel);
-   shutdown_pipeline_cache();
-   depth_peek::shutdown();
++  g_stagingGeneration.fetch_add(1, std::memory_order_acq_rel);
+   g_processEventsQueued.store(false, std::memory_order_release);
+   g_lastPresentNs.store(0, std::memory_order_release);
+   g_presentPeriodNs.store(0, std::memory_order_release);
+@@ -577,8 +588,13 @@ void shutdown() {
+   readback::shutdown();
    tex_copy_conv::shutdown();
    tex_palette_conv::shutdown();
 -  texture_replacement::shutdown();
@@ -148,34 +145,36 @@ diff --git a/lib/gfx/common.cpp b/lib/gfx/common.cpp
  #ifdef AURORA_ENABLE_RMLUI
    rmlui::shutdown_pipeline();
  #endif
-@@ -1247,6 +1263,10 @@
- 
- uint32_t current_frame() noexcept { return g_frameIndex; }
+@@ -612,6 +628,10 @@ void shutdown() {
+   }
+ }
  
 +void shutdown() { shutdown(false); }
 +
 +void shutdown_for_device_loss() { shutdown(true); }
 +
- static void expire_cached_bind_groups() {
-   std::lock_guard lock{g_bindGroupCacheMutex};
-   if (g_cachedBindGroups.empty() || g_frameIndex == UINT32_MAX || g_frameIndex % BindGroupCacheSweepPeriod != 0) {
-diff --git a/lib/gfx/common.hpp b/lib/gfx/common.hpp
---- a/lib/gfx/common.hpp
-+++ b/lib/gfx/common.hpp
-@@ -269,6 +269,8 @@
- bool is_offscreen() noexcept;
- uint32_t get_sample_count() noexcept;
- void clear_caches() noexcept;
+ bool wait_for_staging_buffer(size_t slot) {
+   ZoneScopedN("Wait for buffer map");
+   map_staging_buffer(slot);
+diff --git a/lib/gfx/frame.hpp b/lib/gfx/frame.hpp
+index 9e1152c..982892c 100644
+--- a/lib/gfx/frame.hpp
++++ b/lib/gfx/frame.hpp
+@@ -33,6 +33,8 @@ std::optional<RegisteredEncoderTaskType> find_runtime_encoder_task_type(EncoderT
+ namespace aurora::gfx {
+ void initialize();
+ void shutdown();
 +// gfx::shutdown for a device loss: every GPU object goes, the game's GX state stays (initialize makes them again).
 +void shutdown_for_device_loss();
- 
- namespace tex_palette_conv {
- struct ConvRequest;
+ bool begin_frame();
+ void end_frame(EndFrameCallback callback);
+ uint32_t current_frame() noexcept;
 diff --git a/lib/gfx/texture_replacement.cpp b/lib/gfx/texture_replacement.cpp
+index 6bb1894..ace61f1 100644
 --- a/lib/gfx/texture_replacement.cpp
 +++ b/lib/gfx/texture_replacement.cpp
-@@ -1004,6 +1004,13 @@
-   }
+@@ -1706,6 +1706,13 @@ void shutdown() noexcept {
+   stop_worker_pool();
  }
  
 +void release_gpu_objects() noexcept {
@@ -185,79 +184,77 @@ diff --git a/lib/gfx/texture_replacement.cpp b/lib/gfx/texture_replacement.cpp
 +  s_replacementCacheBytes = 0;
 +}
 +
- void register_tlut(const GXTlutObj* obj, const void* data, GXTlutFmt format, uint16_t entries) noexcept {
-   if (obj == nullptr || data == nullptr) {
-     return;
+ StreamingStats process_streaming() noexcept {
+   if constexpr (!gx::texture::AsyncTextureReplacements) {
+     return {};
 diff --git a/lib/gfx/texture_replacement.hpp b/lib/gfx/texture_replacement.hpp
+index e99514d..101cca8 100644
 --- a/lib/gfx/texture_replacement.hpp
 +++ b/lib/gfx/texture_replacement.hpp
-@@ -6,6 +6,8 @@
- namespace aurora::gfx::texture_replacement {
- void initialize() noexcept;
+@@ -17,6 +17,8 @@ struct StreamingStats {
+ };
+ 
  void shutdown() noexcept;
 +// The replacement textures made (a device loss); the registered replacements stay and load again when used.
 +void release_gpu_objects() noexcept;
- void register_tlut(const GXTlutObj* obj, const void* data, GXTlutFmt format, uint16_t entries) noexcept;
- void load_tlut(const GXTlutObj* obj, uint32_t idx) noexcept;
- std::optional<TextureHandle> find_replacement(const GXTexObj_& obj) noexcept;
+ StreamingStats process_streaming() noexcept;
+ std::optional<ReplacementResult> find_pointer_replacement(const GXTexObj_& obj) noexcept;
+ std::optional<ReplacementResult> find_source_replacement(const GXTexObj_& obj,
 diff --git a/lib/gx/gx.cpp b/lib/gx/gx.cpp
+index 490de4c..ebb68d9 100644
 --- a/lib/gx/gx.cpp
 +++ b/lib/gx/gx.cpp
-@@ -991,7 +991,7 @@
+@@ -604,14 +604,19 @@ void initialize() noexcept {
    }
  }
  
 -void shutdown() noexcept {
 +void release_gpu_objects() noexcept {
    // TODO we should probably store this all in g_state.gx instead
-   sSamplerBindGroupLayout = {};
    sTextureBindGroupLayout = {};
-@@ -1001,13 +1001,18 @@
-     sTextureBindGroupLayouts.clear();
-   }
    for (auto& item : g_gxState.textures) {
 -    item.ref.reset();
 +    // the whole bind: resolve_sampled_textures keeps one whose texObj matches the loaded one
 +    item = {};
    }
-   s_textureObjectCaches.clear();
-   s_tlutObjectCaches.clear();
-+  clear_copy_texture_cache();
-+}
+-  g_gxState.loadedTextures.fill({});
+-  g_gxState.loadedTluts.fill({});
+   texture::shutdown();
+ }
 +
 +void shutdown() noexcept {
 +  release_gpu_objects();
-   g_gxState.loadedTextures.fill({});
-   g_gxState.loadedTluts.fill({});
--  clear_copy_texture_cache();
- }
++  g_gxState.loadedTextures.fill({});
++  g_gxState.loadedTluts.fill({});
++}
  } // namespace aurora::gx
- 
 diff --git a/lib/gx/gx.hpp b/lib/gx/gx.hpp
+index 77a821d..d1cff4e 100644
 --- a/lib/gx/gx.hpp
 +++ b/lib/gx/gx.hpp
-@@ -394,6 +394,8 @@
+@@ -438,6 +438,8 @@ struct ShaderInfo;
  
  void initialize() noexcept;
  void shutdown() noexcept;
 +// shutdown's GPU half (a device loss): the loaded texture objects and TLUTs stay, every texture made from them goes.
 +void release_gpu_objects() noexcept;
+ void update() noexcept;
+ void set_viewport_policy(AuroraViewportPolicy policy) noexcept;
  void clear_static_texture_cache() noexcept;
- void clear_copy_texture_cache() noexcept;
- void evict_copy_texture(const void* dest) noexcept;
 diff --git a/lib/imgui.cpp b/lib/imgui.cpp
+index 77f65fd..3154421 100644
 --- a/lib/imgui.cpp
 +++ b/lib/imgui.cpp
-@@ -24,6 +24,7 @@
- #include "tracy/Tracy.hpp"
+@@ -26,6 +26,7 @@
  
  namespace aurora::imgui {
-+static Module Log("aurora::imgui");
- static float g_scale;
- static std::string g_imguiSettings{};
- static std::string g_imguiLog{};
-@@ -78,6 +79,28 @@
-   g_wgpuTextures.clear();
+ namespace {
++constexpr Module Log{"aurora::imgui"};
+ float g_scale;
+ std::string g_imguiSettings{};
+ std::string g_imguiLog{};
+@@ -152,6 +153,28 @@ void initialize() noexcept {
+   });
  }
  
 +void release_device_objects() noexcept {
@@ -282,13 +279,14 @@ diff --git a/lib/imgui.cpp b/lib/imgui.cpp
 +  ImGui_ImplWGPU_Init(&info);
 +}
 +
- void process_event(const SDL_Event& event) noexcept {
-   auto renderEvent = event;
-   if (g_useSdlRenderer) {
+ void shutdown() noexcept {
+   ZoneScoped;
+   input::unregister_layer(g_inputLayer);
 diff --git a/lib/imgui.hpp b/lib/imgui.hpp
+index a40f297..72e4b4a 100644
 --- a/lib/imgui.hpp
 +++ b/lib/imgui.hpp
-@@ -30,6 +30,9 @@
+@@ -30,6 +30,9 @@ private:
  void create_context() noexcept;
  void initialize() noexcept;
  void shutdown() noexcept;
@@ -297,12 +295,13 @@ diff --git a/lib/imgui.hpp b/lib/imgui.hpp
 +void create_device_objects() noexcept;
  
  void process_event(const SDL_Event& event) noexcept;
- bool wants_capture_event(const SDL_Event& event) noexcept;
+ void set_cursor_managed(bool managed) noexcept;
 diff --git a/lib/rmlui.cpp b/lib/rmlui.cpp
+index b3a662a..0ba462d 100644
 --- a/lib/rmlui.cpp
 +++ b/lib/rmlui.cpp
-@@ -438,6 +438,26 @@
-   return s_renderTargetCopyBindGroup;
+@@ -564,6 +564,26 @@ RecordedFrame record_frame(const webgpu::Viewport& presentViewport) noexcept {
+   };
  }
  
 +void release_device_objects() noexcept {
@@ -329,11 +328,12 @@ diff --git a/lib/rmlui.cpp b/lib/rmlui.cpp
    if (g_context == nullptr) {
      return;
 diff --git a/lib/rmlui.hpp b/lib/rmlui.hpp
+index 22c31d4..67b32aa 100644
 --- a/lib/rmlui.hpp
 +++ b/lib/rmlui.hpp
-@@ -13,5 +13,9 @@
- void handle_event(SDL_Event& event) noexcept;
- wgpu::BindGroup record_frame(const webgpu::Viewport& presentViewport) noexcept;
+@@ -18,5 +18,9 @@ void initialize(const AuroraWindowSize& size) noexcept;
+ void handle_window_event(const SDL_Event& event) noexcept;
+ RecordedFrame record_frame(const webgpu::Viewport& presentViewport) noexcept;
  void shutdown() noexcept;
 +// A device loss: every texture RmlUi made (its own and the render interface's) is released and made again on the new
 +// device as it is drawn. The context and its documents stay.
@@ -342,10 +342,11 @@ diff --git a/lib/rmlui.hpp b/lib/rmlui.hpp
  
  } // namespace aurora::rmlui
 diff --git a/lib/rmlui/WebGPURenderInterface.cpp b/lib/rmlui/WebGPURenderInterface.cpp
+index 8901dc5..987d8c2 100644
 --- a/lib/rmlui/WebGPURenderInterface.cpp
 +++ b/lib/rmlui/WebGPURenderInterface.cpp
-@@ -1367,6 +1367,20 @@
-   CreateNullTexture();
+@@ -1748,6 +1748,20 @@ void WebGPURenderInterface::ReleaseShader(Rml::CompiledShaderHandle shader) {
+   delete reinterpret_cast<CompiledShaderData*>(shader);
  }
  
 +void WebGPURenderInterface::ReleaseDeviceObjects() {
@@ -359,16 +360,17 @@ diff --git a/lib/rmlui/WebGPURenderInterface.cpp b/lib/rmlui/WebGPURenderInterfa
 +  m_clipMaskStencilSize = {};
 +  m_layers.clear();
 +  m_postprocessTargets = {};
-+  m_blendMaskTarget = {};
++  m_maskSnapshots.clear();
 +}
 +
- gfx::Range WebGPURenderInterface::SetupRenderState(const Rml::Vector2f& translation) {
-   const float L = 0.f;
-   const float R = static_cast<float>(std::max(m_windowSize.x, 1));
+ void WebGPURenderInterface::CreateDeviceObjects() {
+   switch (m_renderTargetFormat) {
+   case wgpu::TextureFormat::ASTC10x10UnormSrgb:
 diff --git a/lib/rmlui/WebGPURenderInterface.hpp b/lib/rmlui/WebGPURenderInterface.hpp
+index b24ec60..96dfa2b 100644
 --- a/lib/rmlui/WebGPURenderInterface.hpp
 +++ b/lib/rmlui/WebGPURenderInterface.hpp
-@@ -206,6 +206,9 @@
+@@ -226,6 +226,9 @@ public:
    wgpu::TextureView GetClipMaskStencilView(const wgpu::Extent3D& size);
  
    void CreateDeviceObjects();
@@ -379,40 +381,41 @@ diff --git a/lib/rmlui/WebGPURenderInterface.hpp b/lib/rmlui/WebGPURenderInterfa
    void NewFrame();
  };
 diff --git a/lib/webgpu/gpu.cpp b/lib/webgpu/gpu.cpp
+index b44712f..f51fd8d 100644
 --- a/lib/webgpu/gpu.cpp
 +++ b/lib/webgpu/gpu.cpp
-@@ -62,6 +62,8 @@
- bool g_astcTexturesSupported = false;
+@@ -65,6 +65,8 @@ bool g_astcTexturesSupported = false;
  bool g_textureComponentSwizzleSupported = false;
- static std::atomic_bool g_shuttingDown = false;
+ static std::atomic_bool g_initialized = false;
+ static std::atomic_bool g_vsyncEnabled = true;
 +// Set by the device lost callback (any thread), cleared once a new device is up.
 +static std::atomic_bool g_deviceLost = false;
  
  namespace {
  
-@@ -886,9 +888,14 @@
+@@ -1027,11 +1029,15 @@ bool initialize(AuroraBackend auroraBackend, bool allowCpu) {
      deviceDescriptor.SetDeviceLostCallback(
          wgpu::CallbackMode::AllowSpontaneous,
          [](const wgpu::Device& device, wgpu::DeviceLostReason reason, wgpu::StringView message) {
--          if (!g_shuttingDown) {
+-          if (g_initialized) {
 -            FATAL("Device lost: {}", message);
-+          if (g_shuttingDown || reason == wgpu::DeviceLostReason::Destroyed ||
+-          } else {
++          if (!g_initialized || reason == wgpu::DeviceLostReason::Destroyed ||
 +              reason == wgpu::DeviceLostReason::FailedCreation ||
 +              reason == wgpu::DeviceLostReason::CallbackCancelled) {
+             Log.warn("Device lost: {}", message);
 +            return;
            }
-+          // Not here (any thread, maybe inside a Dawn call): the next aurora_begin_frame makes a new device.
++          // Not here (any thread, maybe inside a Dawn call): the next aurora_update makes a new device.
 +          Log.warn("Device lost ({}): {}", magic_enum::enum_name(reason), message);
 +          g_deviceLost = true;
          });
      const auto future =
          g_adapter.RequestDevice(&deviceDescriptor, wgpu::CallbackMode::WaitAnyOnly,
-@@ -972,9 +979,22 @@
+@@ -1096,9 +1102,29 @@ bool initialize(AuroraBackend auroraBackend, bool allowCpu) {
    return true;
  }
  
--void shutdown() {
--  g_shuttingDown = true;
 +bool device_lost() noexcept { return g_deviceLost; }
 +
 +void force_device_loss() noexcept {
@@ -425,16 +428,23 @@ diff --git a/lib/webgpu/gpu.cpp b/lib/webgpu/gpu.cpp
 +#endif
 +}
 +
+ void shutdown() {
++  release_device();
++  g_instance = {};
++  cache_shutdown();
++}
++
 +void release_device() {
+   g_initialized = false;
    gfx::gpu_synchronize();
 +  // the new device's callback marks its own loss
 +  g_deviceLost = false;
+   gpu_prof::shutdown();
    g_CopyBindGroupLayout = {};
    g_CopyPipeline = {};
-   g_CopyBindGroup = {};
-@@ -986,9 +1006,19 @@
-   g_frameBufferResolved = {};
-   g_depthBuffer = {};
+@@ -1114,11 +1140,14 @@ void shutdown() {
+   g_normalBuffer = {};
+   g_graphicsConfig.normalBuffer = false;
    g_queue = {};
 +  if (g_surface) {
 +    g_surface.Unconfigure();
@@ -442,24 +452,22 @@ diff --git a/lib/webgpu/gpu.cpp b/lib/webgpu/gpu.cpp
    g_surface = {};
    g_device = {};
    g_adapter = {};
+-  g_instance = {};
+-  cache_shutdown();
 +  g_adapterInfo = {};
 +  g_surfaceCapabilities = {};
-+}
-+
-+void shutdown() {
-+  g_shuttingDown = true;
-+  release_device();
-   g_instance = {};
+ }
  
-   cache_shutdown();
+ void release_surface() noexcept {
 diff --git a/lib/webgpu/gpu.hpp b/lib/webgpu/gpu.hpp
+index a1ce5c0..ff409f3 100644
 --- a/lib/webgpu/gpu.hpp
 +++ b/lib/webgpu/gpu.hpp
-@@ -56,6 +56,12 @@
+@@ -64,6 +64,12 @@ extern bool g_dualSourceBlendingSupported;
  
  bool initialize(AuroraBackend backend, bool allowCpu);
  void shutdown();
-+// Device loss (the driver reset the GPU, or force_device_loss): the lost callback only marks it; aurora's begin_frame
++// Device loss (the driver reset the GPU, or force_device_loss): the lost callback only marks it; aurora_update
 +// releases every device object (release_device keeps the instance and the pipeline cache's store) and initializes
 +// again.
 +bool device_lost() noexcept;
@@ -467,4 +475,4 @@ diff --git a/lib/webgpu/gpu.hpp b/lib/webgpu/gpu.hpp
 +void release_device();
  void release_surface() noexcept;
  bool refresh_surface(bool recreate = true);
- void resize_swapchain(uint32_t width, uint32_t height, uint32_t native_width, uint32_t native_height,
+ void resize_swapchain(uint32_t width, uint32_t height, uint32_t nativeWidth, uint32_t nativeHeight, bool force = false);

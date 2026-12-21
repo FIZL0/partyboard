@@ -1,6 +1,8 @@
+diff --git a/include/aurora/aurora.h b/include/aurora/aurora.h
+index 8482756..f26f353 100644
 --- a/include/aurora/aurora.h
 +++ b/include/aurora/aurora.h
-@@ -146,6 +146,11 @@
+@@ -151,6 +151,11 @@ AuroraWindowSize aurora_get_window_size();
  
  AuroraBackend aurora_get_backend();
  const AuroraBackend* aurora_get_available_backends(size_t* count);
@@ -9,96 +11,111 @@
 +// nobody watches (partyboard's --turbo). An aurora_capture_frame due on a skipped frame is lost (its delay counts every
 +// frame begun): leave it off while capturing.
 +void aurora_set_present_skip(bool skip);
+ float aurora_get_timescale();
  
  #ifdef __cplusplus
- }
---- a/lib/gfx/common.cpp
-+++ b/lib/gfx/common.cpp
-@@ -231,6 +231,8 @@
-   AuroraStats stats{};
-   uint32_t drawCallCount = 0;
-   uint32_t mergedDrawCallCount = 0;
-+  // aurora_set_present_skip: uploads only, no draws, no present.
-+  bool skipDraws = false;
- };
- 
- static std::array<FramePacket, FrameSlotCount> g_framePackets;
-@@ -240,6 +242,8 @@
- static render_worker::FrameSlotPool g_frameSlots{FrameSlotCount};
- static render_worker::FrameSlotPool g_stagingSlots{StagingBufferCount};
- static u32 g_currentRenderPass = UINT32_MAX;
-+// aurora_set_present_skip (main thread): the frames begun skip their draws (FramePacket::skipDraws).
-+static bool g_presentSkip = false;
- static bool g_inOffscreen = false;
- static std::optional<RenderPass> g_suspendedEfbPass;
- static Viewport g_suspendedEfbViewport;
-@@ -1077,6 +1081,7 @@
- 
-   auto& frame = g_framePackets[frameSlot];
-   frame = {};
-+  frame.skipDraws = g_presentSkip;
-   frame.frameId = g_nextFrameId++;
-   frame.frameIndex = g_frameIndex;
-   frame.stagingBuffer = *stagingSlot;
-@@ -1154,6 +1159,15 @@
-   ASSERT(!g_inOffscreen, "end_frame called while offscreen rendering is active");
-   ASSERT(g_currentRenderPass == UINT32_MAX, "end_frame called before finish finalized the current render pass");
-   auto& frame = current_frame_packet();
-+  if (frame.skipDraws) {
-+    // aurora_set_present_skip: submit the uploads, no present (nor the caller's present work).
-+    callback = [](wgpu::CommandEncoder& encoder) {
-+      const wgpu::CommandBufferDescriptor cmdBufDescriptor{.label = "Skipped frame uploads"};
-+      const auto buffer = encoder.Finish(&cmdBufDescriptor);
-+      g_queue.Submit(1, &buffer);
-+      after_submit();
-+    };
-+  }
-   frame.stats.drawCallCount = g_drawCallCount;
-   frame.stats.mergedDrawCallCount = g_mergedDrawCallCount;
-   frame.stats.lastVertSize = frame.verts.size();
-@@ -1269,6 +1283,8 @@
-   copied = highWater;
+diff --git a/lib/gfx/encoding.cpp b/lib/gfx/encoding.cpp
+index f7829fd..b8da079 100644
+--- a/lib/gfx/encoding.cpp
++++ b/lib/gfx/encoding.cpp
+@@ -392,6 +392,8 @@ bool needs_staging_copy(const FramePacket& frame, const FrameOp& op) {
+   return false;
  }
  
-+static void copy_texture_uploads(wgpu::CommandEncoder& cmd, FramePacket& frame, const FrameOp& op);
++void copy_texture_uploads(wgpu::CommandEncoder& cmd, FramePacket& frame, const FrameOp& op);
 +
- static void copy_staging_to_high_water(wgpu::CommandEncoder& cmd, FramePacket& frame, const FrameOp& op) {
-   const auto& highWater = op.highWater;
-   copy_staging_buffer_range(cmd, frame, frame.copied.verts, highWater.verts, VertexStagingOffset, g_vertexBuffer);
-@@ -1276,7 +1292,12 @@
-                             g_uniformBuffer);
-   copy_staging_buffer_range(cmd, frame, frame.copied.indices, highWater.indices, IndexStagingOffset, g_indexBuffer);
-   copy_staging_buffer_range(cmd, frame, frame.copied.storage, highWater.storage, StorageStagingOffset, g_storageBuffer);
+ void copy_staging_to_high_water(wgpu::CommandEncoder& cmd, FramePacket& frame, const FrameOp& op) {
+   if (!needs_staging_copy(frame, op)) {
+     return;
+@@ -405,7 +407,12 @@ void copy_staging_to_high_water(wgpu::CommandEncoder& cmd, FramePacket& frame, c
+   copy_staging_buffer_range(cmd, frame, frame.copied.indices, highWater.indices, IndexStagingOffset, res.indexBuffer);
+   copy_staging_buffer_range(cmd, frame, frame.copied.storage, highWater.storage, StorageStagingOffset,
+                             res.storageBuffer);
 +  copy_texture_uploads(cmd, frame, op);
 +}
  
 +// The op's texture uploads not copied yet (a skipped frame copies only these: the other staging data is its draws').
-+static void copy_texture_uploads(wgpu::CommandEncoder& cmd, FramePacket& frame, const FrameOp& op) {
++void copy_texture_uploads(wgpu::CommandEncoder& cmd, FramePacket& frame, const FrameOp& op) {
 +  const auto& highWater = op.highWater;
    if constexpr (UseTextureBuffer) {
      for (size_t i = frame.copied.textureUploadCount; i < op.textureUploads.size(); ++i) {
        const auto& item = *op.textureUploads[i];
-@@ -1297,6 +1318,17 @@
- }
+@@ -428,6 +435,19 @@ void copy_staging_to_high_water(wgpu::CommandEncoder& cmd, FramePacket& frame, c
  
- static void encode_op(wgpu::CommandEncoder& cmd, FramePacket& frame, const FrameOp& op) {
+ namespace detail {
+ void encode_op(wgpu::CommandEncoder& cmd, FramePacket& frame, const FrameOp& op) {
 +  if (frame.skipDraws) {
-+    // Not shown: the texture uploads (a texture loaded on this frame is drawn on later ones) and palette conversions
-+    // only.
++    // Not shown: the texture uploads (a texture loaded on this frame is drawn on later ones), palette conversions and
++    // readbacks (their callbacks still run) only.
 +    copy_texture_uploads(cmd, frame, op);
 +    if (op.type == FrameOpType::RenderPass && op.renderPass != nullptr && op.renderPass->sealed) {
 +      for (const auto& conv : op.renderPass->paletteConvs) {
 +        tex_palette_conv::run(cmd, conv);
 +      }
++    } else if (op.type == FrameOpType::Readback && op.readbackTask != nullptr) {
++      readback::gpu::encode_job(cmd, frame, op.readbackTask->job);
 +    }
 +    return;
 +  }
    copy_staging_to_high_water(cmd, frame, op);
    switch (op.type) {
    case FrameOpType::RenderPass:
-@@ -1661,3 +1693,5 @@
- }
+diff --git a/lib/gfx/frame.cpp b/lib/gfx/frame.cpp
+index 3d24432..839e0b2 100644
+--- a/lib/gfx/frame.cpp
++++ b/lib/gfx/frame.cpp
+@@ -66,6 +66,8 @@ std::array<FramePacket, FrameSlotCount> g_framePackets;
+ uint64_t g_nextFrameId = 1;
+ render_worker::FrameSlotPool g_frameSlots{FrameSlotCount};
+ render_worker::FrameSlotPool g_stagingSlots{StagingBufferCount};
++// aurora_set_present_skip (main thread): the frames begun skip their draws (FramePacket::skipDraws).
++bool g_presentSkip = false;
  
- const AuroraStats* aurora_get_stats() { return &aurora::gfx::g_stats; }
-+
+ struct RuntimeDrawType {
+   std::string label;
+@@ -668,6 +670,7 @@ bool begin_frame() {
+   frame.frameId = g_nextFrameId++;
+   frame.frameIndex = g_frameIndex;
+   frame.stagingBuffer = *stagingSlot;
++  frame.skipDraws = g_presentSkip;
+   size_t bufferOffset = 0;
+   const auto& stagingBuf = g_stagingBuffers[*stagingSlot];
+   const auto mapBuffer = [&](ByteBuffer& buf, uint64_t size) {
+@@ -715,6 +718,19 @@ void end_frame(EndFrameCallback callback) {
+   const uint64_t frameId = frame.frameId;
+   end_pipeline_frame();
+   ++g_frameIndex;
++  if (frame.skipDraws) {
++    // aurora_set_present_skip: submit the uploads, no present (nor the caller's present work).
++    callback = [](wgpu::CommandEncoder& encoder, std::vector<AfterSubmitCallback> afterSubmitCallbacks) {
++      const wgpu::CommandBufferDescriptor cmdBufDescriptor{.label = "Skipped frame uploads"};
++      const auto buffer = encoder.Finish(&cmdBufDescriptor);
++      g_queue.Submit(1, &buffer);
++      for (auto& afterSubmit : afterSubmitCallbacks) {
++        if (afterSubmit) {
++          afterSubmit();
++        }
++      }
++    };
++  }
+ 
+   const size_t stagingSlot = frame.stagingBuffer;
+   render_worker::enqueue_end_frame(frameId, [frameSlot, stagingSlot, callback = std::move(callback)]() mutable {
+@@ -802,3 +818,4 @@ float calculate_fps() noexcept {
+ 
+ const AuroraStats* aurora_get_stats() { return &aurora::gfx::detail::resources().stats; }
+ float aurora_get_fps() { return aurora::gfx::calculate_fps(); }
 +extern "C" void aurora_set_present_skip(bool skip) { aurora::gfx::g_presentSkip = skip; }
+diff --git a/lib/gfx/frame_packet.hpp b/lib/gfx/frame_packet.hpp
+index b6d5aa9..77001c6 100644
+--- a/lib/gfx/frame_packet.hpp
++++ b/lib/gfx/frame_packet.hpp
+@@ -216,6 +216,8 @@ struct FramePacket {
+   size_t stagingBuffer = 0;
+   StagingHighWater copied;
+   AuroraStats stats{};
++  // aurora_set_present_skip: uploads only, no draws, no present.
++  bool skipDraws = false;
+ };
+ 
+ } // namespace aurora::gfx::detail

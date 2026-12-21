@@ -8,22 +8,20 @@
 #   cast is undefined; wasm clamped a fade alpha's negatives to 0).
 # - 0001-rmlui-code-input-type (N37): InputType::Code, a soft keyboard without autocorrect or
 #   auto-capitalization, for the Online menu's Code and Relay URL fields.
-# - 0002-gfx-depth-copy-formats (N54): GXCopyTex conversion pipelines for Z24X8, Z8, Z4, Z8M, Z8L and Z16L
-#   (only Z16 had one). A scaled Z24X8 copy (m419) went through the color blit with the depth view bound;
-#   with skip_validation that faulted the GPU (radv GPUVM fault, device lost).
+# - (N152, aurora 51797212) 0002-gfx-depth-copy-formats, 0006-ostime-dst-offset and 0013-surface-sync-unlocked are
+#   gone: upstream has every depth copy format, an OSTime that keeps daylight saving time, and surface waits outside
+#   the SurfaceLock. gfx/common.cpp is split into modules (frame, recording, encoding); the others were rebased onto
+#   them.
 # - 0003-gfx-frame-capture (N60): aurora_capture_frame(path, delay_frames) saves the game frame (the EFB as
 #   presented, before RmlUi/ImGui) to a PNG via a GPU readback, so tests get screenshots of hidden windows.
 # - 0004-emscripten (N87): the browser build. Dawn is emdawnwebgpu (the browser's WebGPU), the surface SDL's
 #   canvas, no render/pipeline threads and no pipeline cache, aurora_update() yields to the browser once per frame
-#   (Asyncify), imgui's wgpu backend built in Dawn mode. Everything is under EMSCRIPTEN / __EMSCRIPTEN__ but two
-#   size_t casts wasm32 needs.
-# - 0005-gx-firefox-wgsl (N93): GX shaders Firefox's WGSL compiler (naga) accepts. array_start is
-#   array<vec4u, 3> (a uniform array's stride must be a multiple of 16; same 48 bytes, every platform), and on
-#   Emscripten the vbuf/abuf helpers that take a ptr<storage> parameter (no unrestricted_pointer_parameters in
-#   naga) are specialized per buffer before the module is created.
-# - 0006-ostime-dst-offset (N94): OSGetTime's UTC offset is the local calendar fields read as UTC minus the real
-#   time (timegm by hand: Windows has none, chrono's sys_days everywhere). mktime(gmtime) read the UTC fields as
-#   standard time and was an hour short during daylight saving time.
+#   (Asyncify), imgui's wgpu backend built in Dawn mode (cmake/AuroraDearImguiProvider.cmake), no DVD worker
+#   thread (every DVD command runs where it is queued). Everything is under EMSCRIPTEN / __EMSCRIPTEN__ but a size_t
+#   cast wasm32 needs.
+# - 0005-gx-firefox-wgsl (N93): on Emscripten the GX shaders' vbuf/abuf helpers that take a ptr<storage> parameter
+#   (Firefox's WGSL compiler, naga, has no unrestricted_pointer_parameters) are specialized per buffer before the
+#   module is created. (Its array_start half is upstream: the immediates pack it as three vec4u.)
 # - 0007-web-staging-writebuffer (N90): in the browser a frame is written to one buffer in the wasm heap and only the
 #   bytes it used go to the staging buffer (queue.WriteBuffer), instead of mapping the whole ~61 MB staging buffer,
 #   which emdawnwebgpu copies through the heap at every map and unmap (28 of 38 ms a frame in Chromium). Only under
@@ -38,26 +36,22 @@
 #   WebGPU rejected SetViewport(1284, 20, -20, 938) as a fatal validation error; desktop Dawn skips validation.
 # - 0011-turbo-present-skip (N120): aurora_set_present_skip(bool): while set, a frame's texture uploads and palette
 #   conversions are submitted but its vertex/uniform/index/storage copies, render passes and EFB copies aren't encoded
-#   and nothing is presented. All in gfx/common.cpp (begin_frame/end_frame of aurora.cpp are 0003's and 0010's hunks). partyboard's
-#   --turbo shows ~30 frames a second with it.
+#   and nothing is presented; readbacks are still encoded so their callbacks run. In gfx/frame.cpp and
+#   gfx/encoding.cpp (begin_frame/end_frame of aurora.cpp are 0003's and 0010's hunks). partyboard's --turbo shows
+#   ~30 frames a second with it.
 # - 0012-device-loss-recovery (N118): a lost Dawn device (driver reset, GPU fault) no longer FATALs. The lost callback
 #   marks it and the next aurora_update makes a new device and every GPU object again: gfx::shutdown_for_device_loss
 #   (gx keeps the loaded texture objects/TLUTs, texture_replacement its registrations), webgpu::release_device (keeps
 #   the instance and the pipeline cache's store; shutdown is release_device + g_shuttingDown + the rest), imgui's wgpu
 #   backend, RmlUi's textures (Rml::ReleaseTextures) and render interface targets, then initialize again. More than 3
 #   losses in 10 s still FATAL. aurora_force_device_loss() (aurora/gfx.h, Dawn's ForceLoss) for tests. Its hunks keep
-#   clear of the other patches' context (the recovery check sits between 0004's and 0010's hunks in update()).
-# - 0013-surface-sync-unlocked (N123): webgpu::release_surface/refresh_surface wait for the render thread without the
-#   SurfaceLock (window::SurfaceUnlock). begin_frame and aurora_can_present call them under it, and the render
-#   thread's queued frame takes it to present: on Android the game thread, the render thread and the UI thread
-#   (surfaceDestroyed takes the same activity mutex) deadlocked on going to the background with a frame in flight
-#   ("Activity stop timeout", black view after). Hunks only in window.hpp/.cpp's SurfaceLock and gpu.cpp's surface
-#   functions, clear of 0010's and 0012's.
+#   clear of the other patches' context (recover_device sits before shutdown(), the staging generation before
+#   map_staging_buffer).
 # - 0014-gfx-frame-capture-ui (N129): aurora_capture_frame_ui(path, delay_frames) (aurora/frame_capture_ui.h) saves
 #   the frame as shown, RmlUi's render target (game image + RmlUi, no ImGui), to a PNG: 0003's capture is the EFB
 #   before RmlUi, so overlays (the saving icon) never showed in tests. Encoded in end_frame's present callback when
-#   RmlUi drew; new files plus one line each in aurora.cpp (include, encode), rmlui.cpp (capture_texture) and
-#   aurora_gx.cmake, clear of the other patches' context.
+#   RmlUi drew; while a capture waits RmlUi draws over the game's image (not as upstream's transparent overlay) so
+#   its target holds the whole frame. New files plus a few lines in aurora.cpp, rmlui.cpp and aurora_gx.cmake.
 # - 0015-mingw-dawn-instance-descriptor (N138): the MinGW build (windows-mingw preset) doesn't chain
 #   dawn::native::DawnInstanceDescriptor into the instance descriptor. Dawn's DLL is the MSVC-built package, and GCC
 #   puts the struct's first member in wgpu::ChainedStruct's tail padding where MSVC doesn't: Dawn read every field
