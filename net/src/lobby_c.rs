@@ -2095,9 +2095,14 @@ mod tests {
             until(&late, "late seated", |s| s.state == Phase::Open).await;
             until(&host, "late in", |s| s.room.as_ref().unwrap().seats[2].is_some()).await;
             late.leave();
-            until(&host, "late gone", |s| s.room.as_ref().unwrap().seats[2].is_none()).await;
-            let ver = until(&guest, "guest sees late gone", |s| s.room.as_ref().unwrap().seats[2].is_none()).await.room.unwrap().ver;
-            until(&host, "same ver", |s| s.room.as_ref().unwrap().ver == ver).await;
+            // T1: the ver comes from the host. A guest that lags may not have seen the late joiner yet, so its own
+            // "seat 2 empty" room can be an older one the host never goes back to.
+            let ver = until(&host, "late gone", |s| s.room.as_ref().unwrap().seats[2].is_none()).await.room.unwrap().ver;
+            until(&guest, "guest holds the host's ver", |s| {
+                let r = s.room.as_ref().unwrap();
+                r.ver == ver && r.seats[2].is_none()
+            })
+            .await;
             assert!(guest.ready(true));
             until(&host, "guest ready again", |s| s.room.as_ref().unwrap().all_ready()).await;
 
