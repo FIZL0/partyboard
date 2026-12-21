@@ -154,6 +154,7 @@ endif ()
 
 include(cmake/aurora_patches.cmake)
 add_subdirectory(extern/aurora EXCLUDE_FROM_ALL)
+include(cmake/corrosion_macos_sdk.cmake)
 
 # make sure the process only ever contains one SDL instance
 if (NOT TARGET SDL3::SDL3)
