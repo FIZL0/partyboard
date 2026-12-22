@@ -352,6 +352,14 @@
         "CMAKE_DISABLE_FIND_PACKAGE_zstd": {
           "type": "BOOL",
           "value": true
+        },
+        "DAWN_BUILD_PROTOBUF": {
+          "type": "BOOL",
+          "value": false
+        },
+        "TINT_BUILD_IR_BINARY": {
+          "type": "BOOL",
+          "value": false
         }
       }
     },

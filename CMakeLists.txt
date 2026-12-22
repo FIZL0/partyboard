@@ -364,6 +364,8 @@ if (ANDROID)
     # SDLActivity loads SDL_main via dlsym on Android. Since aurora::main is a static
     # archive, force an undefined reference so the linker keeps the SDL_main object.
     target_link_options(partyboard PRIVATE "-Wl,-u,SDL_main")
+    # B3: our SDL Java shim's auroraNativeSetSurfaceReady, forwarded to aurora's AuroraSurface JNI entry.
+    target_sources(dol PRIVATE src/port/android_surface.c)
 endif ()
 
 # N87's browser build, after the dol, REL and partyboard targets (N99: put back, a86810a5 had dropped it).
