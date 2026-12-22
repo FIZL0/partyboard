@@ -186,6 +186,8 @@ BOARD_RESET(25, BoardWinNetplayReset)
 /* N66: an item's root process is killed with the board's processes, before omOvlCallEx. */
 static OMOVL item_kill_before = -2;
 s32 BoardItemNetplayKill(void) { item_kill_before = called; return 0; }
+/* N153: a movie still playing is closed at the same start (no movie here). */
+s32 HuTHPNetplayKill(void) { return 0; }
 /* N57: the leftovers of an old board (particle work, directory reads) go at the same start. */
 static s32 effect_resets, dir_close_alls, link_resets;
 void CharEffectNetplayReset(void) { effect_resets++; }
