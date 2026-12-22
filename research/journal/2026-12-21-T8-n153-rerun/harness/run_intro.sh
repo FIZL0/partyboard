@@ -2,10 +2,11 @@
 # T8: N153's run_intro.sh, with run dirs in .n153-t8-runs/ (gitignored by .n[0-9]*/).
 # run_intro.sh <name> <script> [extra partyboard args...]
 # Shots (PB_THP_SHOT temp hook) in .n153-t8-runs/<name>/shots, audio (SDL disk driver) in out.raw, hash log hash.log.
-# The PB_THP_SHOT hook is a temporary edit in src/game/thpmain.c (T8Shot, not committed): after both
-# THPSimpleDrawCurrentFrame calls it captures movie frames 30, 300, 900 and 1700 with aurora_capture_frame and logs
-# each as "THPSHOT frame N".
-R=/home/ryha/runs/partyboard/s1
+# The PB_THP_SHOT hook is a temporary edit in src/game/thpmain.c (T8Shot, not committed; `git apply` shot_hook.diff
+# here, rebuild, and `git restore src/game/thpmain.c` after): after both THPSimpleDrawCurrentFrame calls it captures
+# movie frames 30, 300, 900 and 1700 with aurora_capture_frame and logs each as "THPSHOT frame N".
+# Give <script> as an absolute path (intro.script here): the game runs in the build dir.
+R=$(cd "$(dirname "$0")/../../../.." && pwd)
 S=$R/.n153-t8-runs/$1
 script=$2
 shift 2

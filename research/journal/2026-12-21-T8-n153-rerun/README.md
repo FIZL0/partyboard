@@ -35,8 +35,10 @@ The rebase changed nothing these checks see. The numbers match N153's first-atte
 
 Still open, as in N153: Android audio (the emulator runs with -audio none), arm64 device, iOS, Windows, browser movie audio, a peer idle in mode select's movie at match start, mode select movie captures on browser and Android, and offline pacing by eye on a visible window.
 
-Also, the browser tab captures of the movie were not compared with desktop this time. Only the log lines show the movie opened.
+Browser frame captures: web_pair's title-time tab screenshots (taken during the intro, before the 31 s start) have mean RGB 127,138,143 and 126,138,144, sd 74, close to desktop movie frame 300 (124,137,143), as N153 found. No per-frame browser captures.
 
 ## Harness
 
-harness/run_intro.sh is N153's script, with run dirs in .n153-t8-runs/ (gitignored). The shot hook is not committed; its description is in the script's header.
+- harness/run_intro.sh: N153's script, with run dirs in .n153-t8-runs/ (gitignored) and the repo root taken from the script's place.
+- harness/intro.script: N153's intro script (copy).
+- harness/shot_hook.diff: the temporary T8Shot hook (`git apply`, rebuild, `git restore src/game/thpmain.c` after). Not in the product code.
