@@ -105,6 +105,13 @@ Fix: tools/check.sh now uses `git submodule update --init --force --quiet extern
 
 The rerun moved the earlier commits onto current main by cherry-pick. Main had B3's Android JNI forwarder and T6's musyx checkout in configure by then. The old done commit's plan/TODO.md and plan/DONE.md edits were dropped, since they re-added the stale B2 task.
 
+After the rebase the gate's match_test link failed: MatchStartProc now calls HuTHPNetplayKill, which the test's stub
+file lacked. tools/netplay/match_test.c stubs it (returns 0, no movie). tools/check.sh then passed.
+
+Rerun check on the rebased tree: the desktop intro script (harness/run_intro.sh, no shot hook, end 5600) ran all 5600
+frames. The SDL disk driver capture was silent for the first 10 s, then RMS 1700-5700 per 10 s through the movie, as
+the first attempt saw.
+
 ## Not verified
 
 - Android audio (the emulator runs with `-audio none`), arm64 device, iOS (no device), Windows (not built here).
@@ -115,7 +122,9 @@ The rerun moved the earlier commits onto current main by cherry-pick. Main had B
 - Mode select movie frame captures in the browser and on Android. Only the intro was looked at there.
 - Offline wall-clock pacing by eye or ear on a visible window (hidden window only).
 - Offline: a movie whose process is killed from outside without HuTHPNetplayKill (only the match start calls it).
-- The in-game checks above were run on the first attempt's tree, before the rebase onto main. The rerun only re-ran tools/check.sh. The rebase brought in B3 and T6, which touch Android startup and configure, not the movie code.
+- Most in-game checks above (frame captures, two-peer, web, Android) were run on the first attempt's tree, before the
+  rebase onto main. The rerun re-ran tools/check.sh and the desktop intro audio run only. The rebase brought in B3 and
+  T6, which touch Android startup and configure, not the movie code.
 
 ## Harness
 
