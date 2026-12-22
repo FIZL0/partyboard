@@ -163,8 +163,13 @@ Other checks:
 - Android and iOS on a device, and Windows under wine: only built (Android, Windows) or not built at all (iOS: no
   task-specific iOS change; its build needs tools/ios-ipa.sh and was not run). The new 256 KB process stacks cost
   more memory per process on phones and the web; not measured.
-- Touch on the prelaunch menu and lobby with the new input layer: the layer only passes non-controller events to
-  RmlUi, as upstream does; touch was not driven by hand this time.
+- Touch in the lobby itself (a tap was checked on the prelaunch menu only, below). The layer passes every
+  non-controller event, touch included, to aurora's RmlUi touch handling. The old aurora 514339438 also sent fingers
+  to RmlUi (ProcessTouchStart...) beside our own `handle_touch_menu_tap`, so this matches what happened before.
+  Checked: N141's tap harness (research/journal/2026-10-28-n141-home-screen/harness: harness.diff applied for the
+  run and removed again, plus `n141_harness.cpp` added to files.cmake): `PB_TAPS=Online@400` on the prelaunch
+  menu gave a hit-test ok tap, and the top document went from Prelaunch to OnlineWindow at frame 460. One tap
+  opened it once.
 
 ## Next steps
 
