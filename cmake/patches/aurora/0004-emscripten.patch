@@ -1,5 +1,4 @@
 diff --git a/cmake/AuroraDawnProvider.cmake b/cmake/AuroraDawnProvider.cmake
-index 184d0ee..ab2d6b9 100644
 --- a/cmake/AuroraDawnProvider.cmake
 +++ b/cmake/AuroraDawnProvider.cmake
 @@ -84,6 +84,23 @@ if ("${_dawn_system}-${_dawn_arch}" MATCHES "^(windows-(amd64|arm64)|linux-(x86_
@@ -27,7 +26,6 @@ index 184d0ee..ab2d6b9 100644
  set(_aurora_dawn_provider "${AURORA_DAWN_PROVIDER}")
  if (_aurora_dawn_provider STREQUAL "auto")
 diff --git a/cmake/AuroraDearImguiProvider.cmake b/cmake/AuroraDearImguiProvider.cmake
-index 994196d..55beaa4 100644
 --- a/cmake/AuroraDearImguiProvider.cmake
 +++ b/cmake/AuroraDearImguiProvider.cmake
 @@ -21,10 +21,20 @@ if (NOT TARGET imgui)
@@ -53,7 +51,6 @@ index 994196d..55beaa4 100644
          target_compile_definitions(imgui_backends PRIVATE IMGUI_IMPL_WEBGPU_BACKEND_DAWN)
          target_link_libraries(imgui_backends PRIVATE imgui ${AURORA_SDL3_TARGET} dawn::webgpu_dawn)
 diff --git a/lib/aurora.cpp b/lib/aurora.cpp
-index 47737a1..a1ba62f 100644
 --- a/lib/aurora.cpp
 +++ b/lib/aurora.cpp
 @@ -31,6 +31,9 @@
@@ -101,7 +98,6 @@ index 47737a1..a1ba62f 100644
        }
        if (status) {
 diff --git a/lib/dawn/BackendBinding.cpp b/lib/dawn/BackendBinding.cpp
-index 447ead8..cf21f57 100644
 --- a/lib/dawn/BackendBinding.cpp
 +++ b/lib/dawn/BackendBinding.cpp
 @@ -3,6 +3,7 @@
@@ -131,7 +127,6 @@ index 447ead8..cf21f57 100644
        std::make_shared<wgpu::SurfaceSourceAndroidNativeWindow>();
    desc->window = SDL_GetPointerProperty(props, SDL_PROP_WINDOW_ANDROID_WINDOW_POINTER, nullptr);
 diff --git a/lib/dolphin/dvd/dvd.cpp b/lib/dolphin/dvd/dvd.cpp
-index be7b040..c1bb583 100644
 --- a/lib/dolphin/dvd/dvd.cpp
 +++ b/lib/dolphin/dvd/dvd.cpp
 @@ -663,7 +663,12 @@ bool aurora_dvd_open(const char* disc_path) {
@@ -148,7 +143,6 @@ index be7b040..c1bb583 100644
  
    NodHandle* discHandle;
 diff --git a/lib/gfx/frame.cpp b/lib/gfx/frame.cpp
-index 2d6d5e2..ae0fd26 100644
 --- a/lib/gfx/frame.cpp
 +++ b/lib/gfx/frame.cpp
 @@ -29,6 +29,9 @@
@@ -173,7 +167,6 @@ index 2d6d5e2..ae0fd26 100644
  
  void enqueue_process_events() {
 diff --git a/lib/gfx/pipeline_cache.cpp b/lib/gfx/pipeline_cache.cpp
-index 46a9903..763f051 100644
 --- a/lib/gfx/pipeline_cache.cpp
 +++ b/lib/gfx/pipeline_cache.cpp
 @@ -1142,6 +1142,13 @@ void initialize_pipeline_cache() {
@@ -191,7 +184,6 @@ index 46a9903..763f051 100644
      g_hasPipelineThread = false;
    } else {
 diff --git a/lib/gfx/render_worker.cpp b/lib/gfx/render_worker.cpp
-index 85783b6..b0276a7 100644
 --- a/lib/gfx/render_worker.cpp
 +++ b/lib/gfx/render_worker.cpp
 @@ -191,6 +191,10 @@ size_t FrameSlotPool::free_count() const {
@@ -221,9 +213,17 @@ index 85783b6..b0276a7 100644
  bool is_idle() noexcept { return g_pendingItems.load(std::memory_order_acquire) == 0; }
  
 diff --git a/lib/gfx/texture_replacement.cpp b/lib/gfx/texture_replacement.cpp
-index 03dda46..6bb1894 100644
 --- a/lib/gfx/texture_replacement.cpp
 +++ b/lib/gfx/texture_replacement.cpp
+@@ -462,7 +462,7 @@ bool remove_mipmaps(gfx::ConvertedTexture& texture) noexcept {
+     return false;
+   }
+ 
+-  ByteBuffer data{size};
++  ByteBuffer data{static_cast<size_t>(size)};
+   std::memcpy(data.data(), texture.data.data(), size);
+   texture.mips = 1;
+   texture.data = std::move(data);
 @@ -685,7 +685,7 @@ std::optional<gfx::ConvertedTexture> load_encoded_replacement(Source&& src) noex
      return std::nullopt;
    }
@@ -234,7 +234,6 @@ index 03dda46..6bb1894 100644
    uint64_t o = 0;
    const auto append = [&](const ByteBuffer& d) noexcept -> bool {
 diff --git a/lib/rmlui/pipeline.cpp b/lib/rmlui/pipeline.cpp
-index 82fcbcd..62ee238 100644
 --- a/lib/rmlui/pipeline.cpp
 +++ b/lib/rmlui/pipeline.cpp
 @@ -957,6 +957,10 @@ wgpu::RenderPipeline create_pipeline(const PipelineConfig& config) {
@@ -249,7 +248,6 @@ index 82fcbcd..62ee238 100644
          .stencilBack = face,
          .stencilReadMask = 0xFF,
 diff --git a/lib/webgpu/gpu.cpp b/lib/webgpu/gpu.cpp
-index 7ad9e4d..b44712f 100644
 --- a/lib/webgpu/gpu.cpp
 +++ b/lib/webgpu/gpu.cpp
 @@ -25,7 +25,7 @@
@@ -261,7 +259,23 @@ index 7ad9e4d..b44712f 100644
  #include "../dawn/TracyPlatform.hpp"
  #include <dawn/native/DawnNative.h>
  #endif
-@@ -774,7 +774,7 @@ bool initialize(AuroraBackend auroraBackend, bool allowCpu) {
+@@ -68,6 +68,7 @@ static std::atomic_bool g_vsyncEnabled = true;
+ 
+ namespace {
+ 
++#ifndef __EMSCRIPTEN__
+ AuroraLogLevel wgpu_log_level(wgpu::LoggingType type) {
+   switch (type) {
+   case wgpu::LoggingType::Verbose:
+@@ -86,6 +87,7 @@ AuroraLogLevel wgpu_log_level(wgpu::LoggingType type) {
+ void wgpu_log(wgpu::LoggingType type, wgpu::StringView message) {
+   Log.report(wgpu_log_level(type), "WebGPU message: {}", message);
+ }
++#endif
+ 
+ struct ResampleUniformBlock {
+   uint32_t samplerMode = 0;
+@@ -774,7 +776,7 @@ bool initialize(AuroraBackend auroraBackend, bool allowCpu) {
          .requiredFeatureCount = requiredInstanceFeatures.size(),
          .requiredFeatures = requiredInstanceFeatures.data(),
      };
@@ -270,7 +284,7 @@ index 7ad9e4d..b44712f 100644
      constexpr std::array instanceToggles{
          "allow_unsafe_apis",
      };
-@@ -817,7 +817,12 @@ bool initialize(AuroraBackend auroraBackend, bool allowCpu) {
+@@ -817,7 +819,12 @@ bool initialize(AuroraBackend auroraBackend, bool allowCpu) {
      const wgpu::RequestAdapterOptions options{
          .featureLevel = wgpu::FeatureLevel::Compatibility,
          .powerPreference = wgpu::PowerPreference::HighPerformance,
@@ -283,7 +297,7 @@ index 7ad9e4d..b44712f 100644
          .compatibleSurface = g_surface,
      };
      Log.info("Requesting adapter\n  Feature level: {}\n  Power preference: {}\n  Backend: {}\n  Compatible surface: {}",
-@@ -864,6 +869,10 @@ bool initialize(AuroraBackend auroraBackend, bool allowCpu) {
+@@ -864,6 +871,10 @@ bool initialize(AuroraBackend auroraBackend, bool allowCpu) {
    if (adapterName.IsUndefined()) {
      adapterName = wgpu::StringView("Unknown");
    }
@@ -294,7 +308,7 @@ index 7ad9e4d..b44712f 100644
    if (!allowCpu && g_adapterInfo.adapterType == wgpu::AdapterType::CPU && backend != wgpu::BackendType::Null) {
      Log.warn("Ignoring CPU adapter: {}", adapterName);
      g_adapterInfo = {};
-@@ -956,7 +965,7 @@ bool initialize(AuroraBackend auroraBackend, bool allowCpu) {
+@@ -956,7 +967,7 @@ bool initialize(AuroraBackend auroraBackend, bool allowCpu) {
        featureList += magic_enum::enum_name(featureName);
      }
      Log.info("Enabling features: {}", featureList);
@@ -303,7 +317,7 @@ index 7ad9e4d..b44712f 100644
      wgpu::DawnCacheDeviceDescriptor cacheDescriptor({.nextInChain = nullptr});
      cacheDescriptor.SetDawnLoadCacheDataCallback(
          [](std::span<const std::byte> key, std::span<std::byte> value) noexcept -> size_t {
-@@ -1000,7 +1009,7 @@ bool initialize(AuroraBackend auroraBackend, bool allowCpu) {
+@@ -1000,7 +1011,7 @@ bool initialize(AuroraBackend auroraBackend, bool allowCpu) {
      });
  #endif
      wgpu::DeviceDescriptor deviceDescriptor({
@@ -312,7 +326,7 @@ index 7ad9e4d..b44712f 100644
          .nextInChain = &togglesDescriptor,
  #endif
          .requiredFeatureCount = requiredFeatures.size(),
-@@ -1041,7 +1050,9 @@ bool initialize(AuroraBackend auroraBackend, bool allowCpu) {
+@@ -1041,7 +1052,9 @@ bool initialize(AuroraBackend auroraBackend, bool allowCpu) {
      if (!g_device) {
        return false;
      }
