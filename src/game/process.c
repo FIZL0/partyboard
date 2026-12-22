@@ -80,9 +80,11 @@ Process *HuPrcCreate(void (*func)(void), u16 prio, u32 stack_size, s32 extra_siz
     stack_size *= 2;
     /* The GC budgets do not cover PC code below the game: mstory3Dll's party-end save (SLSave through aurora's
      * card, SDL and libc) needs about 20 KB on a 0x2000 process and overflowed into the malloc heap. These
-     * stacks are malloc'ed, outside the game heaps. */
-    if (stack_size < 0x10000) {
-        stack_size = 0x10000;
+     * stacks are malloc'ed, outside the game heaps. Since aurora 51797212 (N152) the card's create/delete paths
+     * hold 16-32 KB block buffers on the stack: 64 KB overflowed once a card opened (mode select crashed); 128 KB
+     * runs party.script, 256 KB leaves twice that. */
+    if (stack_size < 0x40000) {
+        stack_size = 0x40000;
     }
     alloc_size = HuMemMemoryAllocSizeGet(sizeof(Process)) + HuMemMemoryAllocSizeGet(extra_size);
 #else
