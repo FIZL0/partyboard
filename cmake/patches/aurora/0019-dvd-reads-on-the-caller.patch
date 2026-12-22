@@ -1,0 +1,15 @@
+diff --git a/lib/dolphin/dvd/dvd.cpp b/lib/dolphin/dvd/dvd.cpp
+--- a/lib/dolphin/dvd/dvd.cpp
++++ b/lib/dolphin/dvd/dvd.cpp
+@@ -701,7 +701,10 @@ bool aurora_dvd_open(const char* disc_path) {
+   s_currentDir = 0;
+   s_currentPath = "/";
+   s_initialized = true;
+-  s_worker.start();
++  // Party Board: no DVD worker thread. With the worker not running, every command runs where it is enqueued, so a
++  // DVDReadAsync is done (callback called) before it returns, as before aurora's worker: the frame a load ends on
++  // must not depend on thread timing, or netplay peers and --hash-log runs split (and the browser has no threads).
++  // s_worker.start();
+   return true;
+ }
+

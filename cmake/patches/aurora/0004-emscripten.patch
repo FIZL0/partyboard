@@ -147,17 +147,6 @@ index be7b040..c1bb583 100644
    };
  
    NodHandle* discHandle;
-@@ -701,7 +706,10 @@ bool aurora_dvd_open(const char* disc_path) {
-   s_currentDir = 0;
-   s_currentPath = "/";
-   s_initialized = true;
-+#ifndef __EMSCRIPTEN__
-+  // No threads in the browser build: with the worker not running, every command runs where it's enqueued.
-   s_worker.start();
-+#endif
-   return true;
- }
- 
 diff --git a/lib/gfx/frame.cpp b/lib/gfx/frame.cpp
 index 2d6d5e2..ae0fd26 100644
 --- a/lib/gfx/frame.cpp

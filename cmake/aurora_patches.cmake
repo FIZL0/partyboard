@@ -16,9 +16,8 @@
 #   presented, before RmlUi/ImGui) to a PNG via a GPU readback, so tests get screenshots of hidden windows.
 # - 0004-emscripten (N87): the browser build. Dawn is emdawnwebgpu (the browser's WebGPU), the surface SDL's
 #   canvas, no render/pipeline threads and no pipeline cache, aurora_update() yields to the browser once per frame
-#   (Asyncify), imgui's wgpu backend built in Dawn mode (cmake/AuroraDearImguiProvider.cmake), no DVD worker
-#   thread (every DVD command runs where it is queued). Everything is under EMSCRIPTEN / __EMSCRIPTEN__ but a size_t
-#   cast wasm32 needs.
+#   (Asyncify), imgui's wgpu backend built in Dawn mode (cmake/AuroraDearImguiProvider.cmake), nod's single-threaded
+#   disc reader. Everything is under EMSCRIPTEN / __EMSCRIPTEN__ but a size_t cast wasm32 needs.
 # - 0005-gx-firefox-wgsl (N93): on Emscripten the GX shaders' vbuf/abuf helpers that take a ptr<storage> parameter
 #   (Firefox's WGSL compiler, naga, has no unrestricted_pointer_parameters) are specialized per buffer before the
 #   module is created. (Its array_start half is upstream: the immediates pack it as three vec4u.)
@@ -57,6 +56,18 @@
 #   puts the struct's first member in wgpu::ChainedStruct's tail padding where MSVC doesn't: Dawn read every field
 #   8 bytes off (backendValidationLevel's 2 as the platform pointer, a crash in CreateInstance's adapter request).
 #   One line after 0004's #endif in initialize(), under __MINGW32__.
+# - 0018-web-gx-immediates-uniform (N152): the browser's WebGPU (emdawnwebgpu) has no immediates, which aurora's GX
+#   draws use since 51797212 (DrawImmediateData: vertex start, matrix index, fog range, array starts). Under
+#   __EMSCRIPTEN__ the same 64 bytes go to the uniform buffer per draw and are bound as group 3 (the WGSL
+#   `var<immediate>` becomes a `var<uniform>`); desktop keeps immediates.
+# - 0019-dvd-reads-on-the-caller (N152): aurora's DVD worker thread (since 51797212) is never started, so every
+#   DVDReadAsync runs, callback included, before it returns, as before the bump. With the worker a load ended on a
+#   frame that depended on thread timing: party.script hash logs differed run to run and from the old build (the
+#   board started 3 frames later), which would split netplay peers.
+# - 0020-vec-square-mag-no-fma (N152): PSVECSquareMag sums as before aurora f8573d3, which made it two fmaf (the
+#   GameCube's rounding). Game logic takes the value (board, hsfanim, m433, m438 distance checks), so offline and
+#   netplay results stay as before the bump. Plain float math under -ffp-contract=off is the same bits on every
+#   platform; fmaf would lean on each libm's (MinGW's included).
 find_package(Git REQUIRED)
 file(GLOB PB_AURORA_PATCHES ${CMAKE_SOURCE_DIR}/cmake/patches/aurora/*.patch)
 list(SORT PB_AURORA_PATCHES)
