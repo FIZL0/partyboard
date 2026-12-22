@@ -7,19 +7,48 @@
 
 #include <string.h>
 
+#ifndef TARGET_PC
 #define THP_DECODE_STACK_SIZE 0x2000
+#endif
+
+#ifdef TARGET_PC
+#include "port/netplay.h"
+
+/*
+ * The movie's decode clock. Offline the wall clock (upstream's pacing). While netplay_active() (every --script run,
+ * and a match) one 60 Hz game frame per call, so a movie takes the same game frames on every peer and run, whatever
+ * the speed (--turbo, lockstep waits): bootDll and modeseldll wait on HuTHPEndCheck/HuTHPFrameGet. THPClockTick
+ * moves it on once per THPTestProc frame. (THP reads are synchronous on PC: aurora's DVD has no worker thread.)
+ */
+static OSTime THPClock;
+static OSTime THPClockNow(void)
+{
+    return netplay_active() ? THPClock : OSGetNativeTime();
+}
+static void THPClockTick(void)
+{
+    THPClock += OS_TIMER_CLOCK / 60;
+}
+
+/* THPTestProc's movie buffer (HEAP_DATA), for HuTHPNetplayKill. */
+static void *THPBuffer;
+#endif
 
 static void THPTestProc(void);
 static void THPViewFunc(HU3DMODEL *arg0, Mtx arg1);
 static void THPViewSprFunc(HUSPRITE *arg0);
+#ifndef TARGET_PC
 static void THPDecodeFunc(void *param);
+#endif
 
 static char THPFileName[64];
 
 static UnkThpStruct04 audioTrack;
+#ifndef TARGET_PC
 static s32 decodeRate;
 static u8 *decodeStackP;
 static OSThread *decodeThread;
+#endif
 static s16 THPLoopF;
 static s16 THPStat;
 static u32 THPFrame;
@@ -63,7 +92,12 @@ s16 HuTHP3DCreateVol(char *path, s16 loop, float volume)
     s16 temp_r31;
 
     if (THPProc) {
+#ifdef NON_MATCHING
+        OSReport("Warning!! HuTHP3DCreateVol: THPProc is not NULL, what should we return here?");
+        return 0;
+#else
         return;
+#endif
     }
     THPStart = 0;
     THPProc = HuPrcCreate(THPTestProc, 0x64, 0x3000, 0);
@@ -129,11 +163,55 @@ void HuTHPSetVolume(s32 left, s32 right)
     THPSimpleSetVolume(left, right);
 }
 
+#ifdef TARGET_PC
+/*
+ * Netplay match start: ends a movie still playing now, as THPTestProc's own exit would. THPProc is a dol root process,
+ * so the menu process kill leaves it (a guest idle in mode select when the host starts plays modeseldll's demo): it
+ * would decode on into the board on that peer only and free its sprite after HuSprClose. THPTestProc never sleeps
+ * between leaving its loop and THPProc = NULL, so a non-NULL THPProc is opening, preloading or playing. Returns 1 if
+ * there was one.
+ */
+s32 HuTHPNetplayKill(void)
+{
+    if (THPProc == NULL) {
+        return 0;
+    }
+    HuPrcKill(THPProc);
+    if (SimpleControl.unk19C == 1) {
+        Hu3DModelKill(SimpleControl.unk19E);
+    }
+    else {
+        HuSprKill(SimpleControl.unk19E);
+    }
+    THPSimpleAudioStop();
+    THPSimpleLoadStop();
+    THPSimpleClose();
+    if (THPBuffer != NULL) {
+        HuMemDirectFree(THPBuffer);
+        THPBuffer = NULL;
+    }
+    THPSimpleQuit();
+    THPProc = NULL;
+    THPStart = 0;
+    return 1;
+}
+#endif
+
 static void THPTestProc(void)
 {
     s32 temp_r29;
     u32 var_r28;
     void *temp_r30;
+#ifdef TARGET_PC
+    f32 frameRate;
+    double framePeriod;
+    double elapsed = 0.0;
+    OSTime lastFrameTime;
+#endif
+
+#ifdef TARGET_PC
+    var_r28 = 0;
+#endif
 
     while (THPSimpleOpen(THPFileName) == 0) {
         OSReport("THPSimpleOpen fail");
@@ -143,6 +221,9 @@ static void THPTestProc(void)
     temp_r29 = THPSimpleCalcNeedMemory();
     OSReport("Size %x\n", temp_r29);
     temp_r30 = HuMemDirectMalloc(HEAP_DATA, temp_r29);
+#ifdef TARGET_PC
+    THPBuffer = temp_r30;
+#endif
     memset(temp_r30, 0, temp_r29);
     DCFlushRange(temp_r30, temp_r29);
     if (temp_r30 == 0) {
@@ -154,9 +235,19 @@ static void THPTestProc(void)
         HuPrcVSleep();
     }
     HuPrcVSleep();
+#ifdef TARGET_PC
+    frameRate = SimpleControl.unk3C.mFrameRate;
+    if (!(frameRate > 0.0f && frameRate <= 120.0f)) {
+        frameRate = 30.0f;
+    }
+    framePeriod = (double) OS_TIMER_CLOCK / frameRate;
+    THPClock = 0;
+    lastFrameTime = THPClockNow();
+#else
     decodeStackP = HuMemDirectMalloc(HEAP_SYSTEM, THP_DECODE_STACK_SIZE);
     decodeThread = OSSetIdleFunction(THPDecodeFunc, NULL, (decodeStackP + THP_DECODE_STACK_SIZE), THP_DECODE_STACK_SIZE);
     decodeRate = 0;
+#endif
     THPStart = 1;
     if (SimpleControl.unk19C == 1) {
         Hu3DModelAttrReset(SimpleControl.unk19E, HU3D_ATTR_DISPOFF);
@@ -191,7 +282,46 @@ static void THPTestProc(void)
         if (var_r28 != 0) {
             THPSimpleAudioStart();
             var_r28 = 0;
+#ifdef TARGET_PC
+            elapsed = framePeriod;
+            lastFrameTime = THPClockNow();
+#endif
         }
+#ifdef TARGET_PC
+        if (THPStat == 4) {
+            OSTime now = THPClockNow();
+            OSTime delta = now - lastFrameTime;
+            s32 decodeCount = 0;
+
+            lastFrameTime = now;
+            // HuPrcCall runs before drawing each Aurora frame. A long pause
+            // should resume from the next movie frame, not decode the backlog.
+            // N153: or a clock switch (netplay_active() changed mid-movie: THPClockNow jumps either way).
+            if (delta < 0 || delta > OS_MSEC_TO_TICKS(250)) {
+                elapsed = framePeriod;
+            } else {
+                elapsed += delta;
+            }
+            while (elapsed >= framePeriod && decodeCount < 4) {
+                s32 result = THPSimpleDecode();
+                if (result == 1) {
+                    OSReport("Fail to decode video data");
+                    break;
+                }
+                if (result != 0) {
+                    break;
+                }
+                elapsed -= framePeriod;
+                decodeCount++;
+            }
+            if (elapsed > framePeriod * 4) {
+                elapsed = framePeriod;
+            }
+        } else {
+            lastFrameTime = THPClockNow();
+        }
+        THPClockTick();
+#endif
         HuPrcVSleep();
     }
     if (SimpleControl.unk19C == 1) {
@@ -200,12 +330,17 @@ static void THPTestProc(void)
     else {
         HuSprKill(SimpleControl.unk19E);
     }
+#ifndef TARGET_PC
     OSCancelThread(decodeThread);
     HuMemDirectFree(decodeStackP);
+#endif
     THPSimpleAudioStop();
     THPSimpleLoadStop();
     THPSimpleClose();
     HuMemDirectFree(temp_r30);
+#ifdef TARGET_PC
+    THPBuffer = NULL;
+#endif
     THPSimpleQuit();
     THPProc = NULL;
     HuPrcKill(HuPrcCurrentGet());
@@ -221,9 +356,18 @@ static void THPViewFunc(HU3DMODEL *arg0, Mtx arg1)
     if (THPStart != 0) {
         GXSetZMode(GX_TRUE, GX_LEQUAL, GX_TRUE);
         GXSetCullMode(GX_CULL_NONE);
+#ifdef TARGET_PC
+        {
+            s32 frame = THPSimpleDrawCurrentFrame(RenderMode, &spC, arg1, -audioTrack.unk00 / 2, audioTrack.unk04 / 2, audioTrack.unk00, -audioTrack.unk04);
+            if (frame >= 0) {
+                THPFrame = frame;
+            }
+        }
+#else
         THPFrame
             = THPSimpleDrawCurrentFrame(RenderMode, &spC, arg1, -audioTrack.unk00 / 2, audioTrack.unk04 / 2, audioTrack.unk00, -audioTrack.unk04);
         THPSimpleAudioStart();
+#endif
     }
 }
 
@@ -254,10 +398,20 @@ static void THPViewSprFunc(HUSPRITE *arg0)
         temp_r30 = -((s32)audioTrack.unk00 / 2);
         temp_r29 = -((s32)audioTrack.unk04 / 2);
         GXSetZMode(GX_FALSE, GX_ALWAYS, GX_FALSE);
+#ifdef TARGET_PC
+        {
+            s32 frame = THPSimpleDrawCurrentFrame(RenderMode, &sp8, sp48, temp_r30, temp_r29, audioTrack.unk00, audioTrack.unk04);
+            if (frame >= 0) {
+                THPFrame = frame;
+            }
+        }
+#else
         THPFrame = THPSimpleDrawCurrentFrame(RenderMode, &sp8, sp48, temp_r30, temp_r29, audioTrack.unk00, audioTrack.unk04);
+#endif
     }
 }
 
+#ifndef TARGET_PC
 static void THPDecodeFunc(void *param)
 {
     while (1) {
@@ -270,3 +424,4 @@ static void THPDecodeFunc(void *param)
         VIWaitForRetrace();
     }
 }
+#endif
