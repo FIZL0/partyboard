@@ -68,6 +68,10 @@
 #   GameCube's rounding). Game logic takes the value (board, hsfanim, m433, m438 distance checks), so offline and
 #   netplay results stay as before the bump. Plain float math under -ffp-contract=off is the same bits on every
 #   platform; fmaf would lean on each libm's (MinGW's included).
+# - 0021-card-region-from-disc (N152): since aurora a4397b9 the card's region (MemoryCardA.USA.raw, USA/Card A) comes
+#   from CARDInit's game name, which must be a 4-char disc ID. Ours is "Party Board" (the name inside the card, where
+#   every save lives), so no card opened: the game asked to continue without saving. The region comes from the disc's
+#   ID again when the name is not 4 chars. Upstream partyboard's fix (148b46d2, CARDInit "GMPE"/"01") would move saves.
 find_package(Git REQUIRED)
 file(GLOB PB_AURORA_PATCHES ${CMAKE_SOURCE_DIR}/cmake/patches/aurora/*.patch)
 list(SORT PB_AURORA_PATCHES)
