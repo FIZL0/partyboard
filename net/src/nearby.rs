@@ -313,9 +313,6 @@ mod tests {
                 }
             };
             let (a_on, b_on) = (Arc::new(Mutex::new(true)), Arc::new(Mutex::new(true)));
-            let a = tokio::spawn(host(live("AAAA", 3, a_on.clone())));
-            tokio::time::sleep(Duration::from_millis(50)).await;
-            let b = tokio::spawn(host(live("BBBB", 2, b_on.clone())));
             let (found, weak) = new_found();
             let browsing = tokio::spawn(browse(weak, async move { Ok(ip) }));
             let until = |f: Arc<Found>, want: Vec<&'static str>| async move {
@@ -328,6 +325,12 @@ mod tests {
                 }
                 panic!("never listed {want:?}: {:?}", f.games());
             };
+            // B starts once A's record is on the relay: two hosts that read a free slot at the same moment both take it
+            // (`host` finds that out at its next read-back, a republish later), and a sleep between the two spawns
+            // didn't order them on a loaded machine (T5)
+            let a = tokio::spawn(host(live("AAAA", 3, a_on.clone())));
+            until(found.clone(), vec!["AAAA"]).await;
+            let b = tokio::spawn(host(live("BBBB", 2, b_on.clone())));
             until(found.clone(), vec!["AAAA", "BBBB"]).await;
             assert_eq!(found.ip(), Some(ip));
             *a_on.lock().unwrap() = false;
