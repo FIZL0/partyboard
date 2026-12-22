@@ -10,10 +10,12 @@ the same frames. A match start closes a movie that is still playing.
   - 88bef184 "Movie player support": THP playback with audio. Adds `src/game/THPSimple.c`, `thpmain.c` and `THPDraw.c`
     to `files.cmake`, links `aurora::thp`, adds `partyboard_audio_output_get` in `src/port/audio.cpp`, byteswaps the THP
     headers, drops the HuTHP stubs and some OS/DC stubs from `stubs.c`, and no longer #ifdefs out the bootDll intro and
-    the modeseldll movies.
+    the modeseldll movies. The `src/msm/msmstream.c` struct declaration change comes with this commit, as upstream wrote it.
   - a8373a5d: Android compile fix.
-  - e8b23589: modeseldll include.
-  - 3542fb5a and 0f6c931e: MusyX bump dc56c921 -> 15e2d06d, with `MUSYX_ENABLE_DEBUGGER` OFF.
+  - e8b23589: modeseldll include. Not in the brief's three; modeseldll does not compile without it (thpmain.h include).
+  - 3542fb5a and 0f6c931e: MusyX bump dc56c921 -> 15e2d06d. 0f6c931e is the second half: it has the submodule commit the
+    thp branch ends on (15e2d06d), plus `MUSYX_ENABLE_DEBUGGER` OFF and PIC for the musyx target. Not in the brief's three
+    either.
 - Conflicts:
   - `CMakeLists.txt`: kept our pbnet and MinGW lines, added `aurora::thp`, kept `include(cmake/musyx_patches.cmake)`
     before the debugger option.
@@ -28,6 +30,11 @@ the same frames. A match start closes a movie that is still playing.
     kill (HuPrcKillIf overlay_process) never ends it. Without this, a movie playing at match start would decode on into
     the board and free its sprite after HuSprClose. HuTHPNetplayKill tears the movie down the way THPTestProc's own exit
     does: sprite, audio stop, load stop, close, buffer free, then THPSimpleQuit restores the AI DMA callback.
+- Our own commit 05a25aea, "N153: movie clock: a jump back (netplay_active changed mid-movie) resyncs like a long pause instead of stalling":
+  - `thpmain.c` THPTestProc's PC loop now resets elapsed when the clock delta is negative, as it already did for a gap over
+    250 ms. When `netplay_active()` switches on during a movie, THPClockNow goes from the wall clock to THPClock, which
+    starts at 0. Without this reset the delta was huge and negative, and decoding stopped. The spec review found it.
+  - The scripted intro's `--turbo` hash log is identical before and after this commit (5600 frames).
 
 ## Findings
 
@@ -41,6 +48,9 @@ the same frames. A match start closes a movie that is still playing.
   sndPCSetOutputCallback, sndPCSetSynchronization, SND_PC_CONFIG, SND_PC_RENDER_INFO) is still in the new headers.
 - N122 frame-locked MusyX check: `party_check.sh` (two `party.script --match 0@1500 --turbo` runs) is identical over
   135000 frames. The match is over at frame 96948, the same frame N122 recorded.
+- Web function_module ranges (the N97/N99 concern): every browser match start (`run_web.sh`'s tab and both `web_pair`
+  tabs) logged "killed 1 menu processes". So `web_rel_function_owner` still tells bootDll's processes apart with the
+  movie code in the dol. The movie's own process is not an overlay process there either, and HuTHPNetplayKill ended it.
 
 ## Checks
 
@@ -66,6 +76,11 @@ All run on this machine, with `PB_DISC`.
   processes" and "closed the playing movie". Session 1 hash logs are identical for 13271 frames (turn 2, 2 minigames).
   The tab's screenshot taken during the intro has nearly the same colour statistics as desktop movie frame 300
   (mean 126,139,144 vs 125,138,144), so the movie draws in the browser.
+  The N148 pair harness edits (apply.py) were in this first browser build; the web_pair build had none.
+- Two browser tabs (`tools/web_pair.mjs`, a fresh `WEB_FAST=1 tools/web.sh` build of the committed tree, `WEB_PORT=8853`,
+  `PAIR_ARGS="--hash-log /tmp/h.log"`): PASS. Both tabs were in the intro movie at the match start (both logged the movie
+  opening at 20.8 s and the start at 37.4 s). Both logged "killed 1 menu processes" and "closed the playing movie". Session
+  1 hash logs are identical for 12160 frames (turn 2, 1 minigame). No desync lines.
 - Android x86_64 emulator (hst34): the log shows the intro movie opening (its buffer size line). Screenshots 10 s apart
   all differ strongly from each other. To get there:
   - (a) The android-x86_64 preset did not configure with N152's Dawn ("When cross-compiling, you must specify a host
@@ -82,8 +97,10 @@ All run on this machine, with `PB_DISC`.
 
 - Android audio (the emulator runs with `-audio none`), arm64 device, iOS (no device), Windows (not built here).
 - Browser audio of the movie (no audio probe run).
-- A guest idle in mode select long enough for a demo when the host starts. Both peers were in the intro in the pair
-  runs. The scripted `--match 0@1500` run covered closing mode select's movie on one copy.
+- A guest idle in mode select long enough for a demo when the host starts. That is a peer pair where one peer sits in
+  mode select's movie when the host starts. All pair runs had both peers in the intro. The scripted `--match 0@1500` run
+  covered closing mode select's movie on one copy.
+- Mode select movie frame captures in the browser and on Android. Only the intro was looked at there.
 - Offline wall-clock pacing by eye or ear on a visible window (hidden window only).
 - Offline: a movie whose process is killed from outside without HuTHPNetplayKill (only the match start calls it).
 
