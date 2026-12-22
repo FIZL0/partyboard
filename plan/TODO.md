@@ -19,4 +19,3 @@ fields carry files and ids; prose is never parsed). Finished tasks move to `plan
 
 ### Follow-ups
 
-- [ ] **T3** (follow-up, low) Run the check T1 (make the test two_endpoints_reach_start robust: it failed under load in B1's merge gate and passed alone) skipped: Forcing the guest-lag interleaving under artificial load. Check: Forcing the guest-lag interleaving under artificial load | after: T1
