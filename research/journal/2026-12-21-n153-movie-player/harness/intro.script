@@ -1,0 +1,3 @@
+# N153: sit through bootDll's intro movie (no presses) to the title screen.
+seed 0x50424E54
+end 5600
