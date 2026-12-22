@@ -1,0 +1,24 @@
+diff --git a/lib/dolphin/mtx/vec.c b/lib/dolphin/mtx/vec.c
+--- a/lib/dolphin/mtx/vec.c
++++ b/lib/dolphin/mtx/vec.c
+@@ -70,16 +70,11 @@ f32 C_VECSquareMag(const Vec* v) {
+ }
+
+ f32 PSVECSquareMag(const Vec* v) {
+-  f32 xx;
+-  f32 yy;
+-  f32 xx_zz;
+-
+   assert(v && "VECMag():  NULL VecPtr 'v' ");
+-
+-  xx = v->x * v->x;
+-  yy = v->y * v->y;
+-  xx_zz = fmaf(v->z, v->z, xx);
+-  return fmaf(xx_zz, 1.0f, yy);
++  // Party Board: the sum as before aurora f8573d3 (fmaf, closer to the GameCube's rounding). Game logic takes this
++  // value (board, hsfanim, m433, m438 distance checks), so it must not change under a match; plain float math under
++  // -ffp-contract=off (cmake/pbmath.cmake) gives the same bits on every platform without each libm's fmaf.
++  return (v->z * v->z + v->x * v->x) + v->y * v->y;
+ }
+
+ f32 C_VECMag(const Vec* v) {

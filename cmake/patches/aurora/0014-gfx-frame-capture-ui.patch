@@ -1,7 +1,8 @@
 diff --git a/cmake/aurora_gx.cmake b/cmake/aurora_gx.cmake
+index 86e0da1..5cd5bbe 100644
 --- a/cmake/aurora_gx.cmake
 +++ b/cmake/aurora_gx.cmake
-@@ -52,5 +52,7 @@
+@@ -63,5 +63,7 @@ if (AURORA_ENABLE_RMLUI)
      target_sources(aurora_gx PRIVATE
          lib/rmlui/pipeline.cpp
          lib/rmlui/pipeline.hpp
@@ -11,6 +12,7 @@ diff --git a/cmake/aurora_gx.cmake b/cmake/aurora_gx.cmake
  endif ()
 diff --git a/include/aurora/frame_capture_ui.h b/include/aurora/frame_capture_ui.h
 new file mode 100644
+index 0000000..445523c
 --- /dev/null
 +++ b/include/aurora/frame_capture_ui.h
 @@ -0,0 +1,16 @@
@@ -31,9 +33,10 @@ new file mode 100644
 +}
 +#endif
 diff --git a/lib/aurora.cpp b/lib/aurora.cpp
+index 6d423d8..54429aa 100644
 --- a/lib/aurora.cpp
 +++ b/lib/aurora.cpp
-@@ -11,6 +11,9 @@
+@@ -19,6 +19,9 @@
  
  #ifdef AURORA_ENABLE_RMLUI
  #include "rmlui.hpp"
@@ -42,10 +45,10 @@ diff --git a/lib/aurora.cpp b/lib/aurora.cpp
 +#endif
  #endif
  
- #include "input.hpp"
-@@ -383,6 +386,9 @@
+ #include "gamepad.hpp"
+@@ -424,6 +427,9 @@ void end_frame() noexcept {
        wgpu::BindGroup presentBindGroup;
-       if (rmlBindGroup) {
+       if (rmlBindGroup && !rmlOverlay) {
          presentBindGroup = rmlBindGroup;
 +#ifdef AURORA_ENABLE_RMLUI
 +        gfx::frame_capture_ui::encode(encoder);
@@ -55,9 +58,10 @@ diff --git a/lib/aurora.cpp b/lib/aurora.cpp
          presentBindGroup = webgpu::create_copy_bind_group(resampledSource);
 diff --git a/lib/gfx/frame_capture_ui.cpp b/lib/gfx/frame_capture_ui.cpp
 new file mode 100644
+index 0000000..4e76e4e
 --- /dev/null
 +++ b/lib/gfx/frame_capture_ui.cpp
-@@ -0,0 +1,170 @@
+@@ -0,0 +1,175 @@
 +#include "frame_capture_ui.hpp"
 +
 +#include <aurora/frame_capture_ui.h>
@@ -219,6 +223,11 @@ new file mode 100644
 +  }
 +}
 +
++bool has_requests() noexcept {
++  std::lock_guard lock{g_mutex};
++  return !g_requests.empty();
++}
++
 +} // namespace aurora::gfx::frame_capture_ui
 +
 +void aurora_capture_frame_ui(const char* path, uint32_t delay_frames) {
@@ -230,9 +239,10 @@ new file mode 100644
 +}
 diff --git a/lib/gfx/frame_capture_ui.hpp b/lib/gfx/frame_capture_ui.hpp
 new file mode 100644
+index 0000000..1e73d98
 --- /dev/null
 +++ b/lib/gfx/frame_capture_ui.hpp
-@@ -0,0 +1,11 @@
+@@ -0,0 +1,14 @@
 +#pragma once
 +
 +#include "../webgpu/wgpu.hpp"
@@ -242,12 +252,34 @@ new file mode 100644
 +// Render worker, in a frame RmlUi drew in: maps the readbacks of earlier frames (submitted by now; each writes its
 +// PNG when the map completes), counts the requests down and copies RmlUi's render target for the ones due.
 +void encode(const wgpu::CommandEncoder& encoder) noexcept;
++// Main thread (rmlui::record_frame): a capture is waiting, so RmlUi draws over the game's image in its target (not as
++// a transparent overlay) and the target holds the frame as shown.
++bool has_requests() noexcept;
 +
 +} // namespace aurora::gfx::frame_capture_ui
 diff --git a/lib/rmlui.cpp b/lib/rmlui.cpp
+index 0ba462d..ba9a729 100644
 --- a/lib/rmlui.cpp
 +++ b/lib/rmlui.cpp
-@@ -469,4 +469,7 @@
+@@ -18,6 +18,7 @@
+ #include "rmlui/SystemInterface_Aurora.h"
+ #include "rmlui/WebGPURenderInterface.hpp"
+ #include "webgpu/gpu.hpp"
++#include "gfx/frame_capture_ui.hpp"
+ 
+ namespace aurora::rmlui {
+ Rml::Context* g_context = nullptr;
+@@ -543,7 +544,8 @@ RecordedFrame record_frame(const webgpu::Viewport& presentViewport) noexcept {
+ 
+   sync_context_metrics(dim);
+   g_context->Update();
+-  const bool needsBackdrop = context_has_visible_backdrop_filter(g_context);
++  const bool needsBackdrop =
++      context_has_visible_backdrop_filter(g_context) || gfx::frame_capture_ui::has_requests();
+ 
+   auto* renderInterface = get_render_interface();
+   renderInterface->SetWindowSize(g_context->GetDimensions());
+@@ -596,4 +598,7 @@ void shutdown() noexcept {
    s_renderTarget = {};
    s_renderTargetCopyBindGroup = {};
  }

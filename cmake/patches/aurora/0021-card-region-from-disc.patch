@@ -1,0 +1,18 @@
+diff --git a/lib/dolphin/card.cpp b/lib/dolphin/card.cpp
+--- a/lib/dolphin/card.cpp
++++ b/lib/dolphin/card.cpp
+@@ -21,6 +21,14 @@
+ constexpr uint16_t CARD_SECTOR_SIZE = 8192;
+
+ const char* get_card_region(const char* gameName) {
++  // Party Board: CARDInit("Party Board", "mariopartyrd") names the files inside the card, not a disc ID. The card's
++  // region (and so its path, MemoryCardA.USA.raw) comes from the disc's ID as before aurora a4397b9, or no card
++  // opens and every existing save is out of reach. g_gameName is 4 chars with no terminator.
++  static char discGame[5];
++  if (gameName == nullptr || std::strlen(gameName) != 4) {
++    std::memcpy(discGame, aurora::g_gameName, 4);
++    gameName = discGame;
++  }
+   if (gameName == nullptr || std::strlen(gameName) != 4) {
+     return nullptr;
+   }

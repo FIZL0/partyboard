@@ -1,58 +1,71 @@
-diff --git a/lib/gfx/common.cpp b/lib/gfx/common.cpp
---- a/lib/gfx/common.cpp
-+++ b/lib/gfx/common.cpp
-@@ -382,6 +382,34 @@
- static void expire_cached_bind_groups();
- static void push_command(CommandType type, const Command::Data& data);
+diff --git a/lib/gfx/recording.cpp b/lib/gfx/recording.cpp
+index f784046..4f01ad7 100644
+--- a/lib/gfx/recording.cpp
++++ b/lib/gfx/recording.cpp
+@@ -19,6 +19,9 @@
+ #include "../rmlui/pipeline.hpp"
+ #endif
+ #include "../window.hpp"
++#ifdef __EMSCRIPTEN__
++#include "../webgpu/gpu.hpp"
++#endif
+ 
+ #include <array>
+ #include <cstring>
+@@ -549,6 +552,35 @@ void restore_efb() {
+   push_command(CommandType::SetScissor, Command::Data{.setScissor = g_recorder.cachedScissor});
+ }
  
 +#ifdef __EMSCRIPTEN__
 +// webgpu::g_findBadPass: what was encoded so far is submitted, then this pass goes in a command buffer of its own under
 +// an error scope, so a pass Safari rejects can't have its error replaced by a later pass's (webgpu/gpu.cpp). The
 +// frame's buffers are only written at end_frame, so these frames draw wrong; they are only made to find the error.
-+static void submit_encoder(wgpu::CommandEncoder& encoder) {
++void submit_encoder(wgpu::CommandEncoder& encoder) {
 +  const auto buffer = encoder.Finish();
-+  g_queue.Submit(1, &buffer);
++  webgpu::g_queue.Submit(1, &buffer);
 +  const wgpu::CommandEncoderDescriptor encoderDescriptor{.label = "Redraw encoder"};
-+  encoder = g_device.CreateCommandEncoder(&encoderDescriptor);
++  encoder = webgpu::g_device.CreateCommandEncoder(&encoderDescriptor);
 +}
 +
-+static void encode_op_alone(FramePacket& packet, const FrameOp& op) {
++void encode_op_alone(FramePacket& packet, const FrameOp& op) {
 +  webgpu::g_findBadPass = 2;
 +  submit_encoder(packet.encoder);
-+  g_device.PushErrorScope(wgpu::ErrorFilter::Validation);
++  webgpu::g_device.PushErrorScope(wgpu::ErrorFilter::Validation);
 +  encode_op(packet.encoder, packet, op);
 +  submit_encoder(packet.encoder);
 +  std::string label = op.renderPass->label.empty() ? fmt::format("Render pass {}", op.index) : op.renderPass->label;
-+  g_device.PopErrorScope(wgpu::CallbackMode::AllowSpontaneous,
-+                         [label = std::move(label)](wgpu::PopErrorScopeStatus status, wgpu::ErrorType type,
-+                                                    wgpu::StringView message) {
-+                           if (status == wgpu::PopErrorScopeStatus::Success && type != wgpu::ErrorType::NoError) {
-+                             FATAL("WebGPU error {} in '{}': {}", underlying(type), label, message);
-+                           }
-+                         });
++  webgpu::g_device.PopErrorScope(wgpu::CallbackMode::AllowSpontaneous,
++                                 [label = std::move(label)](wgpu::PopErrorScopeStatus status, wgpu::ErrorType type,
++                                                            wgpu::StringView message) {
++                                   if (status == wgpu::PopErrorScopeStatus::Success &&
++                                       type != wgpu::ErrorType::NoError) {
++                                     FATAL("WebGPU error {} in '{}': {}", underlying(type), label, message);
++                                   }
++                                 });
 +}
 +#endif
 +
- static void enqueue_op(FramePacket& frame, size_t frameSlot, uint32_t opIndex) {
-   if (opIndex >= frame.ops.size()) {
+ void enqueue_op(FramePacket& frame, uint32_t opIndex) {
+   if (opIndex >= frame.ops.size() || g_recorder.suppressRenderWorker) {
      return;
-@@ -392,6 +420,12 @@
+@@ -559,6 +591,12 @@ void enqueue_op(FramePacket& frame, uint32_t opIndex) {
+         op.readbackTask == nullptr) {
        return;
      }
-     auto& packet = g_framePackets[frameSlot];
 +#ifdef __EMSCRIPTEN__
 +    if (webgpu::g_findBadPass != 0 && op.type == FrameOpType::RenderPass && op.renderPass != nullptr) {
-+      encode_op_alone(packet, op);
++      encode_op_alone(*packet, op);
 +      return;
 +    }
 +#endif
-     encode_op(packet.encoder, packet, op);
+     encode_op(packet->encoder, *packet, op);
    });
  }
 diff --git a/lib/webgpu/gpu.cpp b/lib/webgpu/gpu.cpp
+index 1b876c7..2bcdaec 100644
 --- a/lib/webgpu/gpu.cpp
 +++ b/lib/webgpu/gpu.cpp
-@@ -40,6 +40,7 @@
+@@ -38,6 +38,7 @@ wgpu::Queue g_queue;
  wgpu::Surface g_surface;
  wgpu::BackendType g_backendType;
  GraphicsConfig g_graphicsConfig;
@@ -60,19 +73,21 @@ diff --git a/lib/webgpu/gpu.cpp b/lib/webgpu/gpu.cpp
  TextureWithSampler g_frameBuffer;
  TextureWithSampler g_frameBufferResolved;
  TextureWithSampler g_depthBuffer;
-@@ -894,9 +895,29 @@
+@@ -1033,11 +1034,30 @@ bool initialize(AuroraBackend auroraBackend, bool allowCpu) {
      });
      deviceDescriptor.SetUncapturedErrorCallback(
          [](const wgpu::Device& device, wgpu::ErrorType type, wgpu::StringView message) {
--          if (!g_shuttingDown) {
+-          if (g_initialized) {
 -            FATAL("WebGPU error {}: {}", underlying(type), message);
-+          if (g_shuttingDown) {
+-          } else {
++          if (!g_initialized) {
+             Log.warn("WebGPU error {}: {}", underlying(type), message);
 +            return;
            }
 +#ifdef __EMSCRIPTEN__
 +          // Safari: a pass that fails validation leaves the encoder locked, and the next pass's "encoder state is not
 +          // valid" is the error the page gets; the first one is lost. So the first error goes on: from the next frame
-+          // each render pass has its own encoder and error scope (gfx/common.cpp), and the failing one is named.
++          // each render pass has its own encoder and error scope (gfx/recording.cpp), and the failing one is named.
 +          if (g_findBadPass == 0) {
 +            g_findBadPass = 1;
 +            Log.error("WebGPU error {}: {} (one more frame, a command buffer per render pass, to find the first)",
@@ -93,9 +108,10 @@ diff --git a/lib/webgpu/gpu.cpp b/lib/webgpu/gpu.cpp
      deviceDescriptor.SetDeviceLostCallback(
          wgpu::CallbackMode::AllowSpontaneous,
 diff --git a/lib/webgpu/gpu.hpp b/lib/webgpu/gpu.hpp
+index ff409f3..98e9b91 100644
 --- a/lib/webgpu/gpu.hpp
 +++ b/lib/webgpu/gpu.hpp
-@@ -44,6 +44,9 @@
+@@ -47,6 +47,9 @@ extern wgpu::Queue g_queue;
  extern wgpu::Surface g_surface;
  extern wgpu::BackendType g_backendType;
  extern GraphicsConfig g_graphicsConfig;

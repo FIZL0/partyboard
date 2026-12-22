@@ -1,6 +1,8 @@
+diff --git a/include/aurora/aurora.h b/include/aurora/aurora.h
+index 92b734f..8482756 100644
 --- a/include/aurora/aurora.h
 +++ b/include/aurora/aurora.h
-@@ -131,6 +131,13 @@
+@@ -131,6 +131,13 @@ void aurora_shutdown();
  const AuroraEvent* aurora_update();
  bool aurora_begin_frame();
  void aurora_end_frame();
@@ -14,9 +16,11 @@
  
  void aurora_set_log_level(AuroraLogLevel level);
  void aurora_set_pause_on_focus_lost(bool value);
+diff --git a/lib/aurora.cpp b/lib/aurora.cpp
+index a1ba62f..40fcb31 100644
 --- a/lib/aurora.cpp
 +++ b/lib/aurora.cpp
-@@ -207,39 +207,100 @@
+@@ -242,41 +242,109 @@ const AuroraEvent* update() noexcept {
    return window::poll_events();
  }
  
@@ -35,7 +39,6 @@
  #ifdef AURORA_ENABLE_GX
 +  bool drop = false;
    {
-     window::SurfaceLock surfaceLock;
      if (!window::is_presentable()) {
        webgpu::release_surface();
 -      return false;
@@ -70,6 +73,7 @@
    if (!gfx::begin_frame()) {
      return false;
    }
+   gx::fifo::begin_frame();
 +  g_dropFrame = drop;
 +  if (presented != nullptr) {
 +    *presented = !drop;
@@ -86,7 +90,6 @@
 +
 +bool can_present() noexcept {
 +#ifdef AURORA_ENABLE_GX
-+  window::SurfaceLock surfaceLock;
 +  if (!window::is_presentable()) {
 +    // as begin_frame: the render thread's work is done and the surface goes (made again when presentable)
 +    webgpu::release_surface();
@@ -114,63 +117,82 @@
 +  if (g_dropFrame) {
 +    // Backgrounded or paused: no submit, no present (the encoder is dropped unfinished).
 +    g_dropFrame = false;
++    gx::fifo::end_frame();
++    gx::texture::end_frame();
 +    gfx::finish();
 +    g_imguiFrame = false;
 +    imgui::freeze();
-+    gfx::end_frame([](wgpu::CommandEncoder&) {});
++    gfx::end_frame([](wgpu::CommandEncoder&, std::vector<gfx::AfterSubmitCallback> afterSubmitCallbacks) {
++      for (auto& callback : afterSubmitCallbacks) {
++        if (callback) {
++          callback();
++        }
++      }
++    });
 +    return;
 +  }
+   gx::fifo::end_frame();
+   gx::texture::end_frame();
    gfx::finish();
 +  g_imguiFrame = false;
    auto imguiDrawData = imgui::freeze();
  
    const auto& presentSource = webgpu::present_source();
-@@ -402,6 +463,8 @@
+@@ -468,6 +536,8 @@ AuroraInfo aurora_initialize(int argc, char* argv[], const AuroraConfig* config)
  void aurora_shutdown() { aurora::shutdown(); }
  const AuroraEvent* aurora_update() { return aurora::update(); }
  bool aurora_begin_frame() { return aurora::begin_frame(); }
 +bool aurora_can_present() { return aurora::can_present(); }
 +bool aurora_begin_frame_always(bool* presented) { return aurora::begin_frame(true, presented); }
  void aurora_end_frame() { aurora::end_frame(); }
- AuroraBackend aurora_get_backend() { return aurora::g_config.desiredBackend; }
- const AuroraBackend* aurora_get_available_backends(size_t* count) {
---- a/lib/gfx/common.cpp
-+++ b/lib/gfx/common.cpp
-@@ -1130,6 +1130,8 @@
-   return true;
+ SDL_Window* aurora_get_window() { return aurora::window::get_sdl_window(); }
+ AuroraWindowSize aurora_get_window_size() {
+diff --git a/lib/gfx/recording.cpp b/lib/gfx/recording.cpp
+index 190a1f5..3b8f2a8 100644
+--- a/lib/gfx/recording.cpp
++++ b/lib/gfx/recording.cpp
+@@ -1214,6 +1214,8 @@ PipelineRef pipeline_ref(const rmlui::PipelineConfig& config) {
  }
+ #endif
  
-+bool frame_open() noexcept { return g_recordingFrame != nullptr; }
++bool frame_open() noexcept { return g_recorder.active(); }
 +
  void finish() {
    ZoneScoped;
-   if (g_recordingFrame == nullptr) {
---- a/lib/gfx/common.hpp
-+++ b/lib/gfx/common.hpp
-@@ -228,6 +228,8 @@
- void shutdown();
+   if (!g_recorder.active()) {
+diff --git a/lib/gfx/recording.hpp b/lib/gfx/recording.hpp
+index b36d729..d1dd608 100644
+--- a/lib/gfx/recording.hpp
++++ b/lib/gfx/recording.hpp
+@@ -63,6 +63,8 @@ struct ColorPassDescriptor {
+ };
  
- bool begin_frame();
+ void finish();
 +// A frame is being recorded (begin_frame succeeded and end_frame hasn't run yet).
 +bool frame_open() noexcept;
- void finish();
- void end_frame(EndFrameCallback callback);
- uint32_t current_frame() noexcept;
+ void begin_color_pass(const ColorPassDescriptor& desc);
+ void end_color_pass();
+ void queue_texture_copy(wgpu::TexelCopyTextureInfo src, wgpu::TexelCopyTextureInfo dst, wgpu::Extent3D size);
+diff --git a/lib/window.cpp b/lib/window.cpp
+index cf84de3..5487843 100644
 --- a/lib/window.cpp
 +++ b/lib/window.cpp
-@@ -126,6 +126,15 @@
-   case SDL_EVENT_WINDOW_RESTORED:
-     g_backgrounded.store(false, std::memory_order_relaxed);
-     break;
-+  // The app's own lifecycle (iOS: resigning active for Control Center or a permission prompt, going to the background;
-+  // Android: onPause): no GPU work until it is in front again (iOS kills an app whose GPU work runs in the background).
-+  case SDL_EVENT_WILL_ENTER_BACKGROUND:
-+  case SDL_EVENT_DID_ENTER_BACKGROUND:
-+    g_backgrounded.store(true, std::memory_order_relaxed);
-+    break;
-+  case SDL_EVENT_DID_ENTER_FOREGROUND:
-+    g_backgrounded.store(false, std::memory_order_relaxed);
-+    break;
+@@ -159,6 +159,18 @@ bool SDLCALL lifecycle_event_watch(void*, SDL_Event* event) {
+       g_backgrounded.store(false, std::memory_order_relaxed);
+       time::internal::set_pause_reason(time::internal::PauseReason::Background, false);
+       break;
++    // The app's own lifecycle (iOS: resigning active for Control Center or a permission prompt, going to the
++    // background; Android: onPause): no GPU work until it is in front again (iOS kills an app whose GPU work runs in
++    // the background).
++    case SDL_EVENT_WILL_ENTER_BACKGROUND:
++    case SDL_EVENT_DID_ENTER_BACKGROUND:
++      time::internal::set_pause_reason(time::internal::PauseReason::Background, true);
++      g_backgrounded.store(true, std::memory_order_relaxed);
++      break;
++    case SDL_EVENT_DID_ENTER_FOREGROUND:
++      g_backgrounded.store(false, std::memory_order_relaxed);
++      time::internal::set_pause_reason(time::internal::PauseReason::Background, false);
++      break;
  #endif
-   default:
-     break;
+     default:
+       break;

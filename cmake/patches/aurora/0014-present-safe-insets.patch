@@ -1,7 +1,8 @@
 diff --git a/lib/webgpu/gpu.cpp b/lib/webgpu/gpu.cpp
+index f51fd8d..7c721fc 100644
 --- a/lib/webgpu/gpu.cpp
 +++ b/lib/webgpu/gpu.cpp
-@@ -311,6 +311,13 @@
+@@ -335,6 +335,13 @@ Viewport calculate_present_viewport(uint32_t surface_width, uint32_t surface_hei
      return {};
    }
  
@@ -15,7 +16,7 @@ diff --git a/lib/webgpu/gpu.cpp b/lib/webgpu/gpu.cpp
    uint32_t viewport_width = surface_width;
    uint32_t viewport_height = std::min<uint32_t>(
        surface_height, std::max<uint32_t>(1u, static_cast<uint32_t>(std::lround(static_cast<double>(viewport_width) *
-@@ -324,8 +331,8 @@
+@@ -348,8 +355,8 @@ Viewport calculate_present_viewport(uint32_t surface_width, uint32_t surface_hei
    }
  
    return {
@@ -26,30 +27,21 @@ diff --git a/lib/webgpu/gpu.cpp b/lib/webgpu/gpu.cpp
        .width = static_cast<float>(viewport_width),
        .height = static_cast<float>(viewport_height),
        .znear = 0.f,
-@@ -1074,7 +1081,8 @@
- }
- 
- void resize_swapchain(uint32_t width, uint32_t height, uint32_t native_width, uint32_t native_height, bool force) {
--  gfx::gpu_synchronize();
-+  // N130: the caller (window::resize_swapchain) holds the SurfaceLock: a plain wait deadlocks with the render thread
-+  synchronize_surface_unlocked();
-   if (!g_surface || !g_device || width == 0 || height == 0 || native_height == 0 || native_width == 0) {
-     return;
-   }
 diff --git a/lib/window.cpp b/lib/window.cpp
+index 5487843..d9b10f6 100644
 --- a/lib/window.cpp
 +++ b/lib/window.cpp
-@@ -27,7 +27,9 @@
+@@ -30,7 +30,9 @@ extern "C" void Android_UnlockActivityMutex(void);
  #endif
  
  #include <algorithm>
 +#include <array>
  #include <atomic>
 +#include <cmath>
+ #include <deque>
+ #include <string>
  #include <vector>
- 
- #include "rmlui.hpp"
-@@ -41,6 +43,8 @@
+@@ -47,6 +49,8 @@ SDL_Window* g_window;
  SDL_Renderer* g_renderer;
  float g_frameBufferScale = 0.f;
  bool g_frameBufferAspectFit = false;
@@ -57,9 +49,9 @@ diff --git a/lib/window.cpp b/lib/window.cpp
 +std::array<float, 4> g_presentInsets{};
  AuroraWindowSize g_windowSize;
  std::vector<AuroraEvent> g_events;
- std::atomic_bool g_backgrounded = false;
-@@ -411,8 +415,10 @@
-   ASSERT(SDL_GetWindowSizeInPixels(g_window, &native_fb_w, &native_fb_h), "Failed to get window size in pixels: {}",
+ std::deque<std::string> g_eventStrings;
+@@ -489,8 +493,10 @@ AuroraWindowSize get_window_size() {
+   AURORA_ASSERT(SDL_GetWindowSizeInPixels(g_window, &native_fb_w, &native_fb_h), "Failed to get window size in pixels: {}",
           SDL_GetError());
  
 -  int fb_w = native_fb_w;
@@ -71,7 +63,7 @@ diff --git a/lib/window.cpp b/lib/window.cpp
    if (g_frameBufferScale > 0.f) {
      const auto [baseW, baseH] = vi::configured_fb_size();
      const auto [scaledW, scaledH] =
-@@ -566,6 +572,31 @@
+@@ -624,6 +630,31 @@ void set_frame_buffer_aspect_fit(bool fit) {
    request_frame_buffer_resize();
  }
  
@@ -104,6 +96,7 @@ diff --git a/lib/window.cpp b/lib/window.cpp
  
  } // namespace aurora::window
 diff --git a/lib/window.hpp b/lib/window.hpp
+index 51257ea..a02fa5e 100644
 --- a/lib/window.hpp
 +++ b/lib/window.hpp
 @@ -3,6 +3,9 @@
@@ -116,7 +109,7 @@ diff --git a/lib/window.hpp b/lib/window.hpp
  struct SDL_Window;
  struct SDL_Renderer;
  
-@@ -66,4 +69,14 @@
+@@ -51,4 +54,14 @@ void request_frame_buffer_resize();
  void set_frame_buffer_scale(float scale);
  void set_frame_buffer_aspect_fit(bool fit);
  void set_background_input(bool value);

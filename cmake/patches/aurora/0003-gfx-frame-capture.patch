@@ -1,8 +1,8 @@
-diff --git i/cmake/aurora_gx.cmake w/cmake/aurora_gx.cmake
-index e81b621..db50bfe 100644
---- i/cmake/aurora_gx.cmake
-+++ w/cmake/aurora_gx.cmake
-@@ -37,6 +37,8 @@ add_library(aurora_gx STATIC
+diff --git a/cmake/aurora_gx.cmake b/cmake/aurora_gx.cmake
+index 20511ec..86e0da1 100644
+--- a/cmake/aurora_gx.cmake
++++ b/cmake/aurora_gx.cmake
+@@ -48,6 +48,8 @@ add_library(aurora_gx STATIC
          lib/dolphin/gx/GXVert.cpp
          lib/dolphin/gx/GXAurora.cpp
          lib/gfx/png_io.cpp
@@ -11,11 +11,11 @@ index e81b621..db50bfe 100644
          lib/gfx/png_io.hpp
  )
  add_library(aurora::gx ALIAS aurora_gx)
-diff --git i/include/aurora/gfx.h w/include/aurora/gfx.h
-index 61388d7..d236a84 100644
---- i/include/aurora/gfx.h
-+++ w/include/aurora/gfx.h
-@@ -32,6 +32,10 @@ const AuroraStats* aurora_get_stats();
+diff --git a/include/aurora/gfx.h b/include/aurora/gfx.h
+index 94504b1..7a3a08a 100644
+--- a/include/aurora/gfx.h
++++ b/include/aurora/gfx.h
+@@ -33,6 +33,10 @@ float aurora_get_fps();
  
  void aurora_enable_vsync(bool enabled);
  
@@ -26,43 +26,42 @@ index 61388d7..d236a84 100644
  #ifdef __cplusplus
  }
  #endif
-diff --git i/lib/aurora.cpp w/lib/aurora.cpp
-index dc5ae5b..b719387 100644
---- i/lib/aurora.cpp
-+++ w/lib/aurora.cpp
-@@ -2,6 +2,7 @@
- 
+diff --git a/lib/aurora.cpp b/lib/aurora.cpp
+index 3df2b4a..47737a1 100644
+--- a/lib/aurora.cpp
++++ b/lib/aurora.cpp
+@@ -4,6 +4,7 @@
  #ifdef AURORA_ENABLE_GX
- #include "gfx/common.hpp"
+ #include "gfx/resources.hpp"
+ #include "gfx/frame.hpp"
 +#include "gfx/frame_capture.hpp"
- #include "gx/fifo.hpp"
- #include "imgui.hpp"
- #include "webgpu/gpu.hpp"
-@@ -245,8 +246,9 @@ void end_frame() noexcept {
-   }
+ #include "gfx/recording.hpp"
+ #include "gfx/render_worker.hpp"
+ #include "gx/command_processor.hpp"
+@@ -286,8 +287,9 @@ void end_frame() noexcept {
  #endif
  
--  gfx::end_frame([rmlBindGroup = std::move(rmlBindGroup), viewport,
--                  imguiDrawData = std::move(imguiDrawData)](wgpu::CommandEncoder& encoder) {
-+  gfx::end_frame([rmlBindGroup = std::move(rmlBindGroup), viewport, imguiDrawData = std::move(imguiDrawData),
-+                  captures = gfx::frame_capture::take_due()](wgpu::CommandEncoder& encoder) {
+   gfx::end_frame([rmlBindGroup = std::move(rmlBindGroup), rmlOverlay, viewport,
+-                  imguiDrawData = std::move(imguiDrawData)](
++                  imguiDrawData = std::move(imguiDrawData), captures = gfx::frame_capture::take_due()](
+                      wgpu::CommandEncoder& encoder, std::vector<gfx::AfterSubmitCallback> afterSubmitCallbacks) {
 +    gfx::frame_capture::encode(encoder, captures);
-     window::SurfaceLock surfaceLock;
      wgpu::Texture currentTexture;
      wgpu::TextureView currentView;
-@@ -356,6 +358,7 @@ void end_frame() noexcept {
-       }
+     auto surfaceStatus = wgpu::SurfaceGetCurrentTextureStatus::Error;
+@@ -374,6 +376,7 @@ void end_frame() noexcept {
+       g_queue.Submit(1, &buffer);
      }
-     gfx::after_submit();
+     webgpu::gpu_prof::after_submit();
 +    gfx::frame_capture::after_submit();
- 
-     TracyPlotConfig("aurora: lastVertSize", tracy::PlotFormatType::Memory, false, true, 0);
-     TracyPlotConfig("aurora: lastUniformSize", tracy::PlotFormatType::Memory, false, true, 0);
-diff --git i/lib/gfx/frame_capture.cpp w/lib/gfx/frame_capture.cpp
+     if (canPresent && g_surface) {
+       ZoneScopedN("Present");
+       wgpu::ConvertibleStatus status = wgpu::Status::Error;
+diff --git a/lib/gfx/frame_capture.cpp b/lib/gfx/frame_capture.cpp
 new file mode 100644
 index 0000000..a6ed684
 --- /dev/null
-+++ w/lib/gfx/frame_capture.cpp
++++ b/lib/gfx/frame_capture.cpp
 @@ -0,0 +1,165 @@
 +#include "frame_capture.hpp"
 +
@@ -229,11 +228,11 @@ index 0000000..a6ed684
 +  std::lock_guard lock{aurora::gfx::frame_capture::g_mutex};
 +  aurora::gfx::frame_capture::g_requests.push_back({path, delay_frames});
 +}
-diff --git i/lib/gfx/frame_capture.hpp w/lib/gfx/frame_capture.hpp
+diff --git a/lib/gfx/frame_capture.hpp b/lib/gfx/frame_capture.hpp
 new file mode 100644
 index 0000000..46831e6
 --- /dev/null
-+++ w/lib/gfx/frame_capture.hpp
++++ b/lib/gfx/frame_capture.hpp
 @@ -0,0 +1,17 @@
 +#pragma once
 +

@@ -1,0 +1,104 @@
+diff --git a/lib/gx/command_processor.cpp b/lib/gx/command_processor.cpp
+index 2408c92..8fb17dd 100644
+--- a/lib/gx/command_processor.cpp
++++ b/lib/gx/command_processor.cpp
+@@ -469,6 +469,10 @@ static void push_gx_draw(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, gfx::Rang
+       .indexCount = numIndices,
+       .instanceCount = instanceCount,
+       .dstAlpha = state.dstAlpha,
++#ifdef __EMSCRIPTEN__
++      // the browser's WebGPU (emdawnwebgpu) has no immediates: the same 64 bytes, as a uniform binding (group 3)
++      .immediateRange = gfx::push_uniform(immediates),
++#endif
+   });
+ }
+ 
+diff --git a/lib/gx/gx.cpp b/lib/gx/gx.cpp
+index ebb68d9..5f8f31b 100644
+--- a/lib/gx/gx.cpp
++++ b/lib/gx/gx.cpp
+@@ -593,12 +593,18 @@ void initialize() noexcept {
+         gfx::detail::resources().staticBindGroupLayout,
+         gfx::detail::resources().uniformBindGroupLayout,
+         sTextureBindGroupLayout,
++#ifdef __EMSCRIPTEN__
++        // the draw's immediates, a uniform binding in the browser (gx/pipeline.cpp)
++        gfx::detail::resources().uniformBindGroupLayout,
++#endif
+     };
+     const wgpu::PipelineLayoutDescriptor desc{
+         .label = "GX Pipeline Layout",
+         .bindGroupLayoutCount = layouts.size(),
+         .bindGroupLayouts = layouts.data(),
++#ifndef __EMSCRIPTEN__
+         .immediateSize = sizeof(DrawImmediateData),
++#endif
+     };
+     sPipelineLayout = g_device.CreatePipelineLayout(&desc);
+   }
+diff --git a/lib/gx/pipeline.cpp b/lib/gx/pipeline.cpp
+index aaf7c60..eea5d10 100644
+--- a/lib/gx/pipeline.cpp
++++ b/lib/gx/pipeline.cpp
+@@ -63,7 +63,12 @@ void render(const DrawData& data, const wgpu::RenderPassEncoder& pass) {
+     return;
+   }
+   const auto& resources = gfx::detail::resources();
++#ifdef __EMSCRIPTEN__
++  const std::array immediateOffsets{data.immediateRange.offset};
++  pass.SetBindGroup(3, resources.uniformBindGroup, immediateOffsets.size(), immediateOffsets.data());
++#else
+   pass.SetImmediates(0, &data.immediateData, sizeof(data.immediateData));
++#endif
+   const std::array offsets{data.uniformRange.offset};
+   pass.SetBindGroup(1, resources.uniformBindGroup, offsets.size(), offsets.data());
+   if (data.bindGroups.textureBindGroup) {
+diff --git a/lib/gx/pipeline.hpp b/lib/gx/pipeline.hpp
+index 54456ed..b04970c 100644
+--- a/lib/gx/pipeline.hpp
++++ b/lib/gx/pipeline.hpp
+@@ -15,6 +15,10 @@ struct DrawData {
+   uint32_t indexCount;
+   uint32_t instanceCount;
+   uint32_t dstAlpha;
++#ifdef __EMSCRIPTEN__
++  // immediateData in the uniform buffer (no immediates in the browser): bound as group 3 at this offset
++  gfx::Range immediateRange;
++#endif
+ };
+ 
+ constexpr uint32_t GXPipelineConfigVersion = 13;
+diff --git a/lib/gx/shader.cpp b/lib/gx/shader.cpp
+index 2225fa8..e22e929 100644
+--- a/lib/gx/shader.cpp
++++ b/lib/gx/shader.cpp
+@@ -2011,6 +2011,14 @@ fn fs_main(in: VertexOutput) -> {10} {{{6}{5}{11}
+   if (dstAlphaMode == DstAlphaMode::DualSource) {
+     shaderSource.insert(0, "enable dual_source_blending;\n");
+   }
++#ifdef __EMSCRIPTEN__
++  // No immediates in the browser's WebGPU (emdawnwebgpu): the same struct is a uniform binding, group 3 at the draw's
++  // offset (gx/pipeline.cpp).
++  constexpr std::string_view immediateDecl = "var<immediate> imm: Immediate;";
++  if (const auto at = shaderSource.find(immediateDecl); at != std::string::npos) {
++    shaderSource.replace(at, immediateDecl.size(), "@group(3) @binding(0)\nvar<uniform> imm: Immediate;");
++  }
++#endif
+   if (EnableDebugPrints) {
+     Log.info("Generated shader (hash {:x}): {}", hash, shaderSource);
+   }
+diff --git a/lib/webgpu/gpu.cpp b/lib/webgpu/gpu.cpp
+index 2bcdaec..ce68d58 100644
+--- a/lib/webgpu/gpu.cpp
++++ b/lib/webgpu/gpu.cpp
+@@ -927,7 +927,10 @@ bool initialize(AuroraBackend auroraBackend, bool allowCpu) {
+             supportedLimits.minUniformBufferOffsetAlignment < 64 ? 64 : supportedLimits.minUniformBufferOffsetAlignment,
+         .minStorageBufferOffsetAlignment =
+             supportedLimits.minStorageBufferOffsetAlignment < 16 ? 16 : supportedLimits.minStorageBufferOffsetAlignment,
++#ifndef __EMSCRIPTEN__
++        // In the browser a GX draw's immediates are a uniform binding instead (gx/pipeline.cpp)
+         .maxImmediateSize = sizeof(gx::DrawImmediateData),
++#endif
+     };
+     Log.info(
+         "Using limits:"
