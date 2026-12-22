@@ -1,0 +1,100 @@
+# N153: movie player from upstream
+
+Upstream's movie player (THP playback with audio) is on task/N153. Movies play on desktop, in the browser and on the
+Android x86_64 emulator. While netplay is active, the movie clock moves one game frame per frame, so every peer decodes
+the same frames. A match start closes a movie that is still playing.
+
+## What was done
+
+- Cherry-picked upstream mariopartyrd/partyboard's `thp` branch with `-x`:
+  - 88bef184 "Movie player support": THP playback with audio. Adds `src/game/THPSimple.c`, `thpmain.c` and `THPDraw.c`
+    to `files.cmake`, links `aurora::thp`, adds `partyboard_audio_output_get` in `src/port/audio.cpp`, byteswaps the THP
+    headers, drops the HuTHP stubs and some OS/DC stubs from `stubs.c`, and no longer #ifdefs out the bootDll intro and
+    the modeseldll movies.
+  - a8373a5d: Android compile fix.
+  - e8b23589: modeseldll include.
+  - 3542fb5a and 0f6c931e: MusyX bump dc56c921 -> 15e2d06d, with `MUSYX_ENABLE_DEBUGGER` OFF.
+- Conflicts:
+  - `CMakeLists.txt`: kept our pbnet and MinGW lines, added `aurora::thp`, kept `include(cmake/musyx_patches.cmake)`
+    before the debugger option.
+  - `src/port/audio.cpp`: kept our atomic master volume and `set_master_volume`, added `sCurrentOutput`.
+- Not taken: de89693f (SDL Java update for Android). It is not in the brief.
+- Our own commit ce1f351c, "N153: movie clock frame-locked while netplay_active; match start closes a playing movie":
+  - `thpmain.c` THPClockNow/THPClockTick. Upstream paces decoding by the wall clock (OSGetNativeTime). While
+    `netplay_active()` is true (every `--script` run, and matches), the clock moves one 60 Hz game frame per
+    THPTestProc frame. Offline keeps the wall clock.
+  - `thpmain.c` HuTHPNetplayKill, called from MatchStartProc (`src/port/netplay_match.c`, logs
+    "netplay: match start: closed the playing movie"). THPProc is a dol root process, so the match start's menu process
+    kill (HuPrcKillIf overlay_process) never ends it. Without this, a movie playing at match start would decode on into
+    the board and free its sprite after HuSprClose. HuTHPNetplayKill tears the movie down the way THPTestProc's own exit
+    does: sprite, audio stop, load stop, close, buffer free, then THPSimpleQuit restores the AI DMA callback.
+
+## Findings
+
+- The THP audio ring gates decoding. THPSimpleDecode waits for a free audio slot, and the mix callback frees it. With the
+  THP mix muted (temporary `PB_THP_MUTE` test switch), the movie stalled and the hash log differed from frame 5424. So
+  the movie's timing depends on its sound being mixed. In netplay, the frame-locked MusyX does that mix on the game
+  thread. THP disc reads are synchronous (aurora's DVD has no worker thread), and the movie's sound is consumed by the
+  frame-locked MusyX cycles, so decoding is deterministic there.
+- MusyX bump: `cmake/patches/musyx/0001-snd3d-no-listener-pan.patch` still applies to 15e2d06d (`git apply --check`,
+  and configure applied it). Every sndPC*/SND_PC_* name the port uses (sndPCConfigure, sndPCGetRenderInfo, sndPCRender,
+  sndPCSetOutputCallback, sndPCSetSynchronization, SND_PC_CONFIG, SND_PC_RENDER_INFO) is still in the new headers.
+- N122 frame-locked MusyX check: `party_check.sh` (two `party.script --match 0@1500 --turbo` runs) is identical over
+  135000 frames. The match is over at frame 96948, the same frame N122 recorded.
+
+## Checks
+
+All run on this machine, with `PB_DISC`.
+
+- Desktop intro, scripted (`--script` with no presses, end 5600), normal speed: the intro movie decoded all 2390 frames.
+  Frame captures at movie frames 30, 300, 900 and 1700 (2048x1536): frame 30 mean RGB 5,2,24. The others have mean RGB
+  116-145 with stddev 61-84. Each differs strongly from the previous one.
+- The same script with `--turbo`: hash log identical to the normal-speed run (5600 frames).
+- Audio: SDL disk driver capture of the normal-speed run is silent for the first 10 s, then RMS 2000-8000 per second
+  through the movie. The same run with the THP mix muted was silent all through the movie, so the sound is the movie's
+  own.
+- Mode select movies: `party.script` to frame 1600 played `opmov_s00` (mode select entry). The `--match 0@1500` start
+  closed it at movie frame 58 ("killed 2 menu processes", as N67 recorded for modeseldll).
+  The same script to frame 3200 without `--match`: all three movies played. The intro was skipped by party.script's A at
+  frame 120, after 41 movie frames, as the game does. `opmov_s00` ran 112 frames. `opmov_c00` played after a mode was
+  picked: frame 30 mean RGB 132,143,137, stddev 59-78.
+- skipBootSequence: bootDll goes to modeseldll with no movie opened.
+- Desktop two-peer (N148 harness, own user dirs, iroh, no skipBootSequence): both copies were in the intro movie when
+  the host started. Both logged "killed 1 menu processes" and "closed the playing movie". Session 1 hash logs are
+  identical for 13076 frames (turn 1, a minigame, into turn 2). No desync.
+- Desktop + browser (N148 `run_web.sh`, `WEB_FAST=1 tools/web.sh` build): PASS. The tab also logged "killed 1 menu
+  processes" and "closed the playing movie". Session 1 hash logs are identical for 13271 frames (turn 2, 2 minigames).
+  The tab's screenshot taken during the intro has nearly the same colour statistics as desktop movie frame 300
+  (mean 126,139,144 vs 125,138,144), so the movie draws in the browser.
+- Android x86_64 emulator (hst34): the log shows the intro movie opening (its buffer size line). Screenshots 10 s apart
+  all differ strongly from each other. To get there:
+  - (a) The android-x86_64 preset did not configure with N152's Dawn ("When cross-compiling, you must specify a host
+    protoc"). Configured it with `-DDAWN_BUILD_PROTOBUF=OFF -DTINT_BUILD_IR_BINARY=OFF`.
+  - (b) Every APK has crashed at launch since N152: UnsatisfiedLinkError for
+    `org.libsdl.app.SDLSurface.auroraNativeSetSurfaceReady`. Aurora 51797212 renamed it to
+    `dev.encounter.aurora.AuroraSurface.nativeSetSurfaceReady`. A temporary C forwarder (not committed) made it boot.
+  - Both are filed as B2 (critical).
+- Frame captures failed at first: a plain offline run (no `--script`) wrote no PNGs, and `--turbo` skips presents, so the
+  captures are lost. `--script` at normal speed works (as in N152's shots_run.sh).
+- tools/check.sh: run by `agent-runner done`.
+
+## Not verified
+
+- Android audio (the emulator runs with `-audio none`), arm64 device, iOS (no device), Windows (not built here).
+- Browser audio of the movie (no audio probe run).
+- A guest idle in mode select long enough for a demo when the host starts. Both peers were in the intro in the pair
+  runs. The scripted `--match 0@1500` run covered closing mode select's movie on one copy.
+- Offline wall-clock pacing by eye or ear on a visible window (hidden window only).
+- Offline: a movie whose process is killed from outside without HuTHPNetplayKill (only the match start calls it).
+
+## Harness
+
+Files in `harness/`:
+
+- `run_intro.sh <name> <script> [args]`: scripted run with PB_THP_SHOT shots, disk audio and a hash log, in
+  `.n153-runs/<name>/`. Copied from `.n153-runs/run_intro.sh`, with a comment on the temporary PB_THP_SHOT hook.
+- `intro.script`: sits through bootDll's intro movie with no presses, to the title screen (end 5600). Copied from
+  `.n153-runs/intro.script`.
+
+The two-peer runs used `research/journal/2026-10-29-n148-start-unready/harness` (apply.py, run.sh, run_web.sh), with
+split.py from the N38 journal and tools/netplay/hashdiff.py. RMS: `research/journal/2026-10-28-n112-audio/harness/rms.py`.
