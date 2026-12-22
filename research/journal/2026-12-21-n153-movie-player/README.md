@@ -93,6 +93,18 @@ All run on this machine, with `PB_DISC`.
   captures are lost. `--script` at normal speed works (as in N152's shots_run.sh).
 - tools/check.sh: run by `agent-runner done`.
 
+## Merge gate failure (rerun)
+
+The first attempt's merge gate failed with `fatal: Unable to checkout '15e2d06dd0cde2ff0e22012d4e40b281b75a4c8c' in submodule path 'extern/musyx'`.
+
+Cause: in the merge worktree, extern/musyx was still at main's dc56c921, with `cmake/patches/musyx/0001-snd3d-no-listener-pan.patch` applied (snd3d.c modified). The gate's step `git submodule update --init --quiet extern/musyx` refuses to overwrite local changes ("Your local changes to the following files would be overwritten by checkout: src/musyx/runtime/snd3d.c"). The commit itself is on AxioDL/musyx main, so it was not a missing commit.
+
+Reproduced in the slot: I checked musyx out at dc56c921 with snd3d.c modified and ran the gate's line, which gave the same error. With `--force` added, the update succeeds and extern/musyx is at 15e2d06 with a clean tree. Configure (cmake/musyx_patches.cmake) applies the patch again.
+
+Fix: tools/check.sh now uses `git submodule update --init --force --quiet extern/musyx`.
+
+The rerun moved the earlier commits onto current main by cherry-pick. Main had B3's Android JNI forwarder and T6's musyx checkout in configure by then. The old done commit's plan/TODO.md and plan/DONE.md edits were dropped, since they re-added the stale B2 task.
+
 ## Not verified
 
 - Android audio (the emulator runs with `-audio none`), arm64 device, iOS (no device), Windows (not built here).
@@ -103,6 +115,7 @@ All run on this machine, with `PB_DISC`.
 - Mode select movie frame captures in the browser and on Android. Only the intro was looked at there.
 - Offline wall-clock pacing by eye or ear on a visible window (hidden window only).
 - Offline: a movie whose process is killed from outside without HuTHPNetplayKill (only the match start calls it).
+- The in-game checks above were run on the first attempt's tree, before the rebase onto main. The rerun only re-ran tools/check.sh. The rebase brought in B3 and T6, which touch Android startup and configure, not the movie code.
 
 ## Harness
 
