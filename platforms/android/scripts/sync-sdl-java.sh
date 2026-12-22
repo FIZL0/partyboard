@@ -23,7 +23,8 @@ fi
 
 # B3: aurora (since 51797212) exports Java_dev_encounter_aurora_AuroraSurface_nativeSetSurfaceReady; the shim's
 # auroraNativeSetSurfaceReady reaches it only through src/port/android_surface.c. If aurora renames it again, the
-# forwarder stops linking against nothing (or the app dies at launch with UnsatisfiedLinkError): check both names.
+# forwarder fails to link (NDK's --no-undefined), and without the forwarder the app dies at launch with
+# UnsatisfiedLinkError: check both names.
 AURORA_JNI=Java_dev_encounter_aurora_AuroraSurface_nativeSetSurfaceReady
 if ! grep -q "$AURORA_JNI" "$ROOT_DIR/extern/aurora/lib/window.cpp"; then
   echo "warning: aurora no longer exports $AURORA_JNI; update src/port/android_surface.c to its new name" >&2
