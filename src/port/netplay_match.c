@@ -41,6 +41,7 @@
 #include "game/pad.h"
 #include "game/process.h"
 #include "game/sprite.h"
+#include "game/thpmain.h"
 #include "game/wipe.h"
 #include "port/netplay.h"
 
@@ -471,6 +472,10 @@ static void MatchStartProc(void)
     killed = BoardItemNetplayKill();
     if (killed != 0) {
         OSReport("netplay: match start: killed %d item processes\n", (int)killed);
+    }
+    /* N153: a movie still playing (modeseldll's idle demo on a guest): THPProc is dol code, the kill above leaves it. */
+    if (HuTHPNetplayKill()) {
+        OSReport("netplay: match start: closed the playing movie\n");
     }
     /* bootDll sets up the characters, windows and minigame messages once, after its first wipe-in (frame ~30, or
      * after the language choice on PAL). A match started before that (N41: --match 0@2 crashed in the board's
