@@ -16,6 +16,9 @@ BOOL HuTHPEndCheck(void);
 s32 HuTHPFrameGet(void);
 s32 HuTHPTotalFrameGet(void);
 void HuTHPSetVolume(s32 left, s32 right);
+#ifdef TARGET_PC
+s32 HuTHPNetplayKill(void);
+#endif
 
 extern Process *THPProc;
 
