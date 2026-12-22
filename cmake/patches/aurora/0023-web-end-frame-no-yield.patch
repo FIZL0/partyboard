@@ -1,0 +1,19 @@
+diff --git a/lib/gfx/frame.cpp b/lib/gfx/frame.cpp
+--- a/lib/gfx/frame.cpp
++++ b/lib/gfx/frame.cpp
+@@ -796,7 +796,15 @@ void end_frame(EndFrameCallback callback) {
+     g_frameSlots.release(frameSlot);
+     expire_cached_bind_groups();
+     map_staging_buffer(stagingSlot, true);
++#ifdef __EMSCRIPTEN__
++    // This runs through a std::function, which Asyncify doesn't instrument: no yield here (process_events's
++    // emscripten_sleep would trap). aurora_update yields once a frame anyway.
++    if (g_instance) {
++      g_instance.ProcessEvents();
++    }
++#else
+     process_events();
++#endif
+   });
+ }
+ 
