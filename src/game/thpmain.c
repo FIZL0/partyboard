@@ -296,7 +296,8 @@ static void THPTestProc(void)
             lastFrameTime = now;
             // HuPrcCall runs before drawing each Aurora frame. A long pause
             // should resume from the next movie frame, not decode the backlog.
-            if (delta > OS_MSEC_TO_TICKS(250)) {
+            // N153: or a clock switch (netplay_active() changed mid-movie: THPClockNow jumps either way).
+            if (delta < 0 || delta > OS_MSEC_TO_TICKS(250)) {
                 elapsed = framePeriod;
             } else {
                 elapsed += delta;
