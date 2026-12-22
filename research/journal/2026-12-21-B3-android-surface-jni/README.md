@@ -54,7 +54,11 @@ show either, because N152 reused a build dir that was already configured.
 The slot worktree's `extern/musyx` was still on N153's commit 15e2d06d, not main's recorded dc56c921. The first fixed build
 failed in synth.c (`musyxDebuggerIsPaused` undeclared). We fixed the checkout by reversing the configure-applied patch
 0001, checking out dc56c921 and configuring again, which re-applies the patch. Configure checks out the recorded commit
-for aurora (N152) but not for musyx. Another task that reuses a slot could hit the same thing.
+for aurora (N152) but not for musyx. Another task that reuses a slot could hit the same thing (filed as T6).
+The slot's Linux build dir had the same kind of leftover: `MUSYX_ENABLE_DEBUGGER=OFF` in its cache, while a fresh
+configure defaults to ON. As a result, `tools/check.sh` failed to link libdol.so (`undefined reference to
+musyxDebuggerSetPaused`). We configured it again with `-DMUSYX_ENABLE_DEBUGGER=ON`, and after that the gate passed. This
+was a state problem in the slot, not a problem in this diff.
 
 ## Not verified
 
