@@ -72,6 +72,8 @@
 #   from CARDInit's game name, which must be a 4-char disc ID. Ours is "Party Board" (the name inside the card, where
 #   every save lives), so no card opened: the game asked to continue without saving. The region comes from the disc's
 #   ID again when the name is not 4 chars. Upstream partyboard's fix (148b46d2, CARDInit "GMPE"/"01") would move saves.
+# - 0022-web-gx-fifo-inline (N152): aurora 51797212 processes GX commands on a fifo worker thread; the browser build has
+#   no threads (its std::jthread throws at aurora_initialize), so there the commands run inline as each draw is published.
 find_package(Git REQUIRED)
 file(GLOB PB_AURORA_PATCHES ${CMAKE_SOURCE_DIR}/cmake/patches/aurora/*.patch)
 list(SORT PB_AURORA_PATCHES)
