@@ -60,11 +60,12 @@ Earlier runs used `-audio none`, so the movie's sound was never heard. The emula
 - Not explained: the silent gap at about 19 s lasts about 5 s on the emulator and 1-2 s on the desktop. After the
   gap the emulator's sound has the same pattern, about 4 s later. So the movie's sound stopped, or the game stalled,
   for about 4 s on the emulator. The emulator's speed says little about a phone, so no bug was filed. Listening for
-  a pause about 20 s into the intro is added to the Android phone check (B3's) below.
+  a pause about 20 s into the intro is added to the Android phone check (B3's) below. A low-priority research
+  task was filed to find the cause on the emulator.
 - The harness is in harness/: `wavrms.py` gives the RMS per second of a wav, or of a raw S16LE file with a rate
   and a channel count.
 
-### T2 (macOS link of libdol.dylib) — dropped, not a target
+### T2 (macOS link of libdol.dylib) — dropped without running it (skipped: not a target)
 
 AGENTS.md: "macOS and tvOS are not targets: don't build, test or fix for them". There is also no Xcode here: the
 MBA has Xcode 26.3 but belongs to iFizBox's WebDriverAgent rebuilds. A check for a platform the project does not
@@ -83,6 +84,11 @@ an agent can pull `Documents/logs/partyboard.log` over USB with `ios fsync` (F1'
 The iPhone 15 Pro is on USB, but its build (v1.0.0) predates the movie player (no tag contains 764cf6da), and its
 sound can only be heard, not recorded, from here. Wait for 1.0.1, then listen to the intro movie.
 
+A current build was not side-loaded onto the iPhone for either iPhone check. Both need a person anyway (pairing
+the pad, listening), and 1.0.1 is already queued. The only valid signing identity here is a `com.ryha.*` dev
+profile, so a side-loaded build would install as a second app beside the real one, with its own disc copy and
+saves.
+
 ### B3 (arm64 APK on a real Android phone) — kept, with the movie sound added
 
 `adb devices` lists no phone. The only emulator images here are x86_64. No tag contains B3 (54eb008c) yet.
@@ -96,8 +102,8 @@ Three checks, each needing a real device and a person:
    20 s in (B3, with N153/T8's Android sound).
 
 The list lives in the main checkout's `.runner/outcome/by-hand.json` (runner state, not in git). There is no
-runner command to drop one check, so the file was edited: T2, N152, N153, T7 and N151 were removed, and T8's and
-B3's checks were reworded.
+runner command to drop one check, so the file was edited: T2, N152, N153, T7 and N151 were removed. F1's, T8's and
+B3's checks were reworded, each saying why it needs a person and that it needs version 1.0.1 or later.
 
 ## Not verified
 
